@@ -63,7 +63,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState<LlmProvider>(() => {
     const stored = readStored(STORAGE_KEYS.provider);
-    return stored === 'gemini' || stored === 'openai' ? stored : 'openrouter';
+    return stored === 'gemini' || stored === 'openai' ? stored : 'nebius';
   });
   const [apiKey, setApiKey] = useState(() => readStored(STORAGE_KEYS.key));
   const [showKey, setShowKey] = useState(false);
@@ -95,7 +95,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
   if (!open) return null;
 
   const busy = extracting || generating || linkBusy;
-  const usesAI = provider === 'openrouter' || Boolean(apiKey.trim());
+  const usesAI = provider === 'nebius' || Boolean(apiKey.trim());
 
   const addText = (chunk: string) => {
     setText((prev) => `${prev ? `${prev}\n\n` : ''}${chunk}`.slice(0, 12000));
@@ -412,7 +412,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="label">AI model (optional)</p>
             <div className="segmented" role="tablist" aria-label="AI provider">
-              {(['openrouter', 'gemini', 'openai'] as LlmProvider[]).map((p) => (
+              {(['nebius', 'gemini', 'openai'] as LlmProvider[]).map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -421,43 +421,39 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
                   onClick={() => setProvider(p)}
                   className="capitalize"
                 >
-                  {p === 'openrouter' ? 'Free' : p}
+                  {p === 'nebius' ? 'Free' : p}
                 </button>
               ))}
             </div>
           </div>
-          <div className="mt-3 flex gap-2">
-            <div className="relative flex-1">
-              <input
-                type={showKey ? 'text' : 'password'}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={
-                  provider === 'gemini'
-                    ? 'Gemini API key (AIza…)'
-                    : provider === 'openai'
-                      ? 'OpenAI API key (sk-…)'
-                      : 'Your OpenRouter key (optional)'
-                }
-                autoComplete="off"
-                spellCheck={false}
-                className="field py-2.5 pr-10 text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey((s) => !s)}
-                aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                className="icon-btn absolute right-1 top-1/2 h-11 w-11 -translate-y-1/2"
-              >
-                {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+          {provider !== 'nebius' && (
+            <div className="mt-3 flex gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={provider === 'gemini' ? 'Gemini API key (AIza…)' : 'OpenAI API key (sk-…)'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="field py-2.5 pr-10 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                  className="icon-btn absolute right-1 top-1/2 h-11 w-11 -translate-y-1/2"
+                >
+                  {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
-            {provider === 'openrouter' ? (
+            {provider === 'nebius' ? (
               <>
-                Free option: CramJam uses OpenRouter free models. Leave the key empty to use them, or paste your own
-                OpenRouter key for a better model.
+                Free option: CramJam uses a fast AI model (Nebius AI) with no key needed. The request goes through a
+                CramJam cloud service, so the key stays private.
               </>
             ) : (
               <>

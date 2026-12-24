@@ -1,6 +1,6 @@
 # CramJam
 
-A multiplayer AI study game for the browser. Turn notes, PDFs, web pages or YouTube videos into a quiz. Play **Bluff & Deduce** or **Boss Raid** with friends (peer-to-peer rooms) or with AI bots. End every match with a 60-second cheat sheet.
+A multiplayer AI study game for the browser. Turn notes, PDFs, web pages or YouTube videos into a quiz. Play **Bluff & Deduce** or **Boss Raid** with friends (online rooms over Ably) or with AI bots. End every match with a 60-second cheat sheet.
 
 Live app: **https://isgudtek.github.io/cramjam/**
 
@@ -9,13 +9,13 @@ Live app: **https://isgudtek.github.io/cramjam/**
 - **3 preset decks** with questions, explanations and bot bluffs.
 - **Deck builder** (in the lobby): three separate buttons: **Create from PDF / DOC**, **Create from website**, **Create from YouTube video**. Notes can also be pasted.
 - **AI generation**:
-  - **Free**: uses OpenRouter free models with the built-in key. No sign-up needed.
-  - **BYOK**: paste your own OpenRouter, Google Gemini or OpenAI key for a better model.
-  - **Offline**: with no key, builds a basic deck from "Term is the definition…" sentences. It is also the automatic fallback when AI is busy or slow, so you always get a playable deck.
+  - **Free**: uses Nebius AI (fast model) through a CramJam Cloudflare Worker. No sign-up and no key in the browser.
+  - **BYOK**: paste your own Google Gemini or OpenAI key for a different model.
+  - **Offline**: builds a basic deck from "Term is the definition…" sentences. It is also the automatic fallback when AI is busy or slow, so you always get a playable deck.
 - **Two game modes**:
   - **Bluff & Deduce**: write a fake answer, fool the room for +500, find the truth for +1,000.
   - **Boss Raid**: speed trivia vs the Exam Boss. Faster answers and streaks deal more damage.
-- **Multiplayer**: host gets a 4-letter room code and invite link. No accounts. WebRTC via PeerJS.
+- **Multiplayer**: host gets a 4-letter room code and invite link. No accounts. Messages go through Ably channels, so friends can join from any network, mobile data or strict firewall.
 - **Join window**: friends can join any time while the host is in the lobby (no time limit). When the host presses **Start Match**, the room locks and new players cannot join. To play with more friends, the host opens a new room after the match.
 - **Solo demo**: play instantly against AI bots.
 - **Smart Recap**: final leaderboard, weak spots, and a copyable cheat sheet.
@@ -31,13 +31,11 @@ npm run dev
 
 Open the printed URL (default `http://localhost:5173/`).
 
-The free OpenRouter key is not committed. For local use, create `.env.local` (git-ignored):
+No keys are needed for local use. The **Free** AI option calls the CramJam Cloudflare Worker (`worker/`), and rooms use the Ably token Worker. The real keys live as Cloudflare Worker secrets and are never in this repo. To point the app at a local Worker during development, add `.env.local` (git-ignored):
 
 ```
-VITE_OPENROUTER_KEY=sk-or-v1-...
+VITE_AI_PROXY_URL=http://localhost:8787/ai
 ```
-
-Without it, the **Free** option asks for a key, and offline generation still works.
 
 ## Build
 
@@ -57,8 +55,8 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
    - **Create from website**: paste a public webpage link and click **Read webpage**.
    - **Create from YouTube video**: paste a video link and click **Get video script**. The app reads the captions (spoken script), not the page text.
    - You can edit the imported text in the text box before you generate.
-   - Choose a model: **Free** (OpenRouter free models, works with no key), **Gemini** or **OpenAI** (BYOK).
-       - Click **Generate**. Free AI can take up to about a minute and a half. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
+   - Choose a model: **Free** (Nebius AI through the CramJam Worker, works with no key), **Gemini** or **OpenAI** (BYOK).
+       - Click **Generate**. Free AI normally takes 5–15 seconds. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
     - CramJam checks every AI question against your text. Questions with an answer that is not in your text are dropped, so the deck stays on topic.
     - The AI writes questions about the main ideas, gives a short teaching explanation, and gives wrong answers of the same kind as the right answer (for example: roles for a role answer, cities for a city answer).
 4. Choose the mode and deck, then **Start Match**.
@@ -67,20 +65,20 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
 
 | Option | Needs a key? | Notes |
 | --- | --- | --- |
-| Free (OpenRouter) | No | Uses CramJam's built-in OpenRouter key and free models. Tries several models until one answers. Free models can be busy; try again or add your own key. Answers that are not in your text are dropped. |
-| OpenRouter (own key) | Yes | Same provider, your own limits. |
+| Free (Nebius) | No | The browser calls the CramJam Cloudflare Worker (`POST /ai`). The Worker adds the Nebius key and calls Nebius AI (`DeepSeek-V4.1-Flash-fast`, then `Qwen3-30B-A3B` as backup). Answers that are not in your text are dropped. |
 | Google Gemini | Yes | `gemini-2.0-flash`. |
 | OpenAI | Yes | `gpt-4o-mini`. |
 
-- Keys are stored only in this browser (`localStorage`) and sent directly from your device to the provider.
-- The built-in OpenRouter key comes from the `VITE_OPENROUTER_KEY` build variable (GitHub Actions secret `OPENROUTER_KEY`; `.env.local` locally). It ends up in the client bundle for this demo. For a public production app, put it behind a small proxy/server instead and rotate it.
-- Free OpenRouter models are reasoning models, so they need a large token limit and can take 10–45 seconds. Each model has a time limit, and the whole free attempt has a 50-second budget.
+- BYOK keys are stored only in this browser (`localStorage`) and sent directly from your device to the provider.
+- The Nebius key and the Ably key are **Cloudflare Worker secrets** (`worker/`). They are never put in the repo or in the browser bundle. The Worker only answers CramJam's own origins.
+- Multiplayer uses Ably channels (`cramjam-v1:room:<CODE>`). The browser gets a short-lived signed Ably token from the Worker, so the Ably key stays hidden.
 - Web page text is read with the public reader `r.jina.ai`. YouTube scripts (captions) are read with the free, keyless `api.freetranscriptapi.com` API (20 requests per hour per IP). Only use links you can access. YouTube videos must be public and have captions.
 
 ## Tech stack
 
 - Vite + React + TypeScript + Tailwind CSS
-- PeerJS (WebRTC data channels) for rooms
+- Ably Pub/Sub (`@ably/pubsub-device`) for rooms
+- Cloudflare Worker (`worker/`) as a key-holding proxy for Nebius AI and Ably tokens
 - pdf.js for in-browser PDF text extraction, mammoth for Word (`.docx`) files
 - Web Audio API for sound, canvas-confetti for wins
 - Liquid Glass tokens and refraction from [xenitV1/liquid-glass-skill](https://github.com/xenitV1/liquid-glass-skill)
@@ -92,8 +90,12 @@ src/
   App.tsx                  root screens and glass top bar
   components/              LandingHero, Lobby, BluffGame, BossRaidGame, SharedStages, SmartRecap, DeckCreatorModal
   data/presetDecks.ts      built-in decks
-  hooks/useMultiplayer.ts  host-authoritative game state over PeerJS
+  hooks/useMultiplayer.ts  host-authoritative game state over Ably channels
+  utils/realtime.ts        Ably client and room channel helpers
   utils/aiGenerator.ts     PDF/link extraction, prompts, AI and offline deck builders
+worker/
+  src/index.js             Cloudflare Worker: POST /ai (Nebius) and GET /ably/token
+  wrangler.toml            Worker config (name: cramjam-api)
   utils/refraction.ts      Liquid Glass refraction script
   utils/sound.ts           Web Audio sound engine
   index.css                Liquid Glass tokens and component classes
@@ -107,10 +109,23 @@ The workflow in `.github/workflows/deploy.yml` builds the app and deploys `dist/
 2. In GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 3. The site is published at `https://isgudtek.github.io/cramjam/`.
 
+### Cloudflare Worker (keys)
+
+The Worker in `worker/` holds the secrets:
+
+```bash
+cd worker
+npx wrangler secret put NEBIUS_KEY   # Nebius AI Studio key
+npx wrangler secret put ABLY_KEY     # Ably key: appId.keyId:secret
+npx wrangler deploy
+```
+
+Routes: `POST /ai` (Nebius proxy), `GET /ably/token` (signed Ably token), `GET /health`. Optional GitHub Actions variables `AI_PROXY_URL` and `ABLY_AUTH_URL` override the default Worker URLs.
+
 ## Known limits
 
-- Rooms use the public PeerJS signaling server. A strict firewall or NAT can block a direct connection.
+- Rooms need a working Ably connection. If the room service is unreachable, the app shows an error on the home page.
 - PDF text extraction needs selectable text. Scanned image PDFs do not work. Old `.doc` files are not supported; save them as `.docx` or PDF.
-- The free YouTube transcript service and free OpenRouter models have rate limits. If they are busy, wait a minute, import the text another way, or add your own key.
+- The free YouTube transcript service and the free Nebius AI option have rate limits. If they are busy, wait a minute, import the text another way, or add your own key.
 - Free AI models may be rate-limited or return poor questions. Use BYOK for steadier results.
 - Refraction bending runs live in Chromium browsers only. Safari and Firefox show plain blur glass, as the skill's fallback intends.

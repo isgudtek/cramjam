@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Peer, { type DataConnection } from 'peerjs';
+import type { PubSubClient } from '@ably/pubsub-device';
 import type {
   AnswerResult,
   ClientAction,
@@ -14,13 +14,13 @@ import type {
 } from '../types';
 import { PRESET_DECKS } from '../data/presetDecks';
 import { BOT_PROFILES, makeId, randomRoomCode, sanitizeName, shuffle } from '../utils/names';
+import { openAblyClient, roomChannel } from '../utils/realtime';
 
 /* ------------------------------------------------------------------ */
 /* Tunables                                                            */
 /* ------------------------------------------------------------------ */
 
 const PROTOCOL = 1;
-const PEER_PREFIX = 'cramjam-v1-';
 const MAX_ROUNDS = 8;
 
 const INTRO_MS = 3200;
@@ -76,12 +76,14 @@ interface HostState {
 }
 
 type ClientMessage =
-  | { type: 'JOIN'; player: { id: string; name: string; avatar: string } }
-  | { type: 'ACTION'; action: ClientAction };
+  | { type: 'JOIN'; from: string; player: { id: string; name: string; avatar: string } }
+  | { type: 'ACTION'; from: string; action: ClientAction }
+  | { type: 'LEAVE'; from: string };
 
 type ServerMessage =
   | { type: 'SNAPSHOT'; snapshot: Snapshot }
-  | { type: 'REJECTED'; reason: string };
+  | { type: 'REJECTED'; reason: string; to?: string }
+  | { type: 'CLOSED'; reason?: string };
 
 export type MultiplayerRole = 'host' | 'client' | null;
 export type MultiplayerStatus = 'idle' | 'connecting' | 'connected' | 'error';
@@ -208,9 +210,8 @@ export function useMultiplayer(): MultiplayerApi {
   const roleRef = useRef<MultiplayerRole>(null);
   const selfIdRef = useRef<string>(makeId(10));
   const hostRef = useRef<HostState | null>(null);
-  const peerRef = useRef<Peer | null>(null);
-  const connRef = useRef<DataConnection | null>(null);
-  const connsRef = useRef<Map<string, DataConnection>>(new Map());
+  const ablyRef = useRef<PubSubClient | null>(null);
+  const channelRef = useRef<ReturnType<typeof roomChannel> | null>(null);
   const clockOffsetRef = useRef<number>(0);
   const botAccuracyRef = useRef<Map<string, number>>(new Map());
   const timerRef = useRef<number | null>(null);
@@ -234,29 +235,21 @@ export function useMultiplayer(): MultiplayerApi {
 
   const destroyNetwork = () => {
     clearTimers();
-    connsRef.current.forEach((c) => {
+    if (channelRef.current) {
       try {
-        c.close();
+        channelRef.current.unsubscribe();
       } catch {
         /* ignore */
       }
-    });
-    connsRef.current.clear();
-    if (connRef.current) {
-      try {
-        connRef.current.close();
-      } catch {
-        /* ignore */
-      }
-      connRef.current = null;
+      channelRef.current = null;
     }
-    if (peerRef.current) {
+    if (ablyRef.current) {
       try {
-        peerRef.current.destroy();
+        ablyRef.current.close();
       } catch {
         /* ignore */
       }
-      peerRef.current = null;
+      ablyRef.current = null;
     }
   };
 
@@ -270,15 +263,11 @@ export function useMultiplayer(): MultiplayerApi {
   /* ----------------------- snapshot broadcasting ---------------------- */
 
   const broadcastSnapshot = (snap: Snapshot) => {
-    connsRef.current.forEach((conn) => {
-      if (conn.open) {
-        try {
-          const msg: ServerMessage = { type: 'SNAPSHOT', snapshot: snap };
-          conn.send(msg);
-        } catch {
-          /* connection dropped mid-send */
-        }
-      }
+    const ch = channelRef.current;
+    if (!ch) return;
+    const msg: ServerMessage = { type: 'SNAPSHOT', snapshot: snap };
+    void ch.publish('host', msg).catch(() => {
+      /* channel dropped mid-send */
     });
   };
 
@@ -707,35 +696,28 @@ export function useMultiplayer(): MultiplayerApi {
     setRoomCode(null);
   };
 
-  const attachHostConnection = (conn: DataConnection) => {
-    let boundPlayerId: string | null = null;
+  const handleHostMessage = (h: HostState, raw: unknown) => {
+    const msg = raw as ClientMessage;
+    if (!msg || typeof msg !== 'object') return;
+    const from = typeof msg.from === 'string' ? msg.from : '';
+    const ch = channelRef.current;
 
-    conn.on('data', (data) => {
-      const h = hostRef.current;
-      if (!h) return;
-      const msg = data as ClientMessage;
-      if (!msg || typeof msg !== 'object') return;
-
-      if (msg.type === 'JOIN') {
-        // The join window is the lobby. Once the match starts, the room is locked.
-        if (h.phase !== 'LOBBY') {
-          try {
-            const rejected: ServerMessage = {
-              type: 'REJECTED',
-              reason: `Room ${h.roomCode} already started a match, so it is locked. Ask the host to open a new room after the match.`,
-            };
-            conn.send(rejected);
-          } catch {
-            /* connection already gone */
-          }
-          return;
-        }
-        const rawId = typeof msg.player?.id === 'string' ? msg.player.id : makeId(10);
-        // Avoid duplicate ids (e.g. a player reconnecting or replaying a tab).
-        let id = rawId;
-        if (h.players.some((p) => p.id === id)) id = makeId(10);
+    if (msg.type === 'JOIN') {
+      const rawId = typeof msg.player?.id === 'string' && msg.player.id ? msg.player.id : from;
+      if (!rawId) return;
+      // The join window is the lobby. Once the match starts, the room is locked.
+      if (h.phase !== 'LOBBY') {
+        const rejected: ServerMessage = {
+          type: 'REJECTED',
+          to: rawId,
+          reason: `Room ${h.roomCode} already started a match, so it is locked. Ask the host to open a new room after the match.`,
+        };
+        void ch?.publish('host', rejected).catch(() => {});
+        return;
+      }
+      if (!h.players.some((p) => p.id === rawId)) {
         h.players.push({
-          id,
+          id: rawId,
           name: sanitizeName(msg.player?.name ?? ''),
           avatar: typeof msg.player?.avatar === 'string' && msg.player.avatar ? msg.player.avatar.slice(0, 8) : '🎓',
           isHost: false,
@@ -744,31 +726,26 @@ export function useMultiplayer(): MultiplayerApi {
           score: 0,
           streak: 0,
         });
-        if (!h.missed[id]) h.missed[id] = [];
-        boundPlayerId = id;
-        connsRef.current.set(id, conn);
-        publish();
-      } else if (msg.type === 'ACTION') {
-        if (boundPlayerId) handleAction(h, boundPlayerId, msg.action);
-      }
-    });
-
-    const onClose = () => {
-      const h = hostRef.current;
-      if (boundPlayerId) connsRef.current.delete(boundPlayerId);
-      if (!h || !boundPlayerId) return;
-      const p = h.players.find((x) => x.id === boundPlayerId);
-      if (!p) return;
-      if (h.phase === 'LOBBY') {
-        h.players = h.players.filter((x) => x.id !== boundPlayerId);
-      } else {
-        p.connected = false;
+        if (!h.missed[rawId]) h.missed[rawId] = [];
       }
       publish();
-    };
+      return;
+    }
 
-    conn.on('close', onClose);
-    conn.on('error', onClose);
+    if (!from || !h.players.some((p) => p.id === from)) return;
+
+    if (msg.type === 'ACTION') {
+      handleAction(h, from, msg.action);
+      return;
+    }
+
+    if (msg.type === 'LEAVE') {
+      const p = h.players.find((x) => x.id === from);
+      if (!p) return;
+      if (h.phase === 'LOBBY') h.players = h.players.filter((x) => x.id !== from);
+      else p.connected = false;
+      publish();
+    }
   };
 
   const startSolo = (profile: PlayerProfile, deck: Deck, mode: GameMode) => {
@@ -800,81 +777,44 @@ export function useMultiplayer(): MultiplayerApi {
     setSnapshot(null);
 
     const runId = runIdRef.current;
+    const code = randomRoomCode();
 
-    const tryCreate = (attempt: number) => {
-      if (runIdRef.current !== runId) return;
-      const code = randomRoomCode();
-      let peer: Peer;
-      try {
-        peer = new Peer(`${PEER_PREFIX}${code}`, { debug: 0 });
-      } catch {
-        setError('Could not start the room server connection.');
-        setStatus('error');
-        return;
-      }
-      peerRef.current = peer;
-      let opened = false;
-      let settled = false;
-
-      const openLobby = (offline: boolean) => {
-        if (settled) return;
-        settled = true;
+    openAblyClient(selfId)
+      .then((client) => {
+        if (runIdRef.current !== runId) {
+          try {
+            client.close();
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        ablyRef.current = client;
+        const ch = roomChannel(client, code);
+        channelRef.current = ch;
         const h = makeLobby(code, selfId, profile, false);
         hostRef.current = h;
+
+        ch.subscribe('client', (msg) => {
+          const hh = hostRef.current;
+          if (!hh || runIdRef.current !== runId) return;
+          handleHostMessage(hh, (msg as { data?: unknown }).data);
+        });
+
         setRoomCode(code);
-        setStatus(offline ? 'error' : 'connected');
-        if (offline) {
-          setError('Room server unreachable. You can still play locally with bots, but friends cannot join right now.');
-          addBotToHost(h);
-        }
+        setStatus('connected');
         publish();
-      };
-
-      // If the public signaling server is slow or blocked, fall back to a local lobby.
-      const fallback = window.setTimeout(() => {
-        if (!opened && !settled && runIdRef.current === runId) openLobby(true);
-      }, 6500);
-
-      peer.on('open', () => {
-        opened = true;
-        window.clearTimeout(fallback);
+      })
+      .catch((err) => {
         if (runIdRef.current !== runId) return;
-        // Always accept joins, even if the offline fallback lobby already opened.
-        peer.on('connection', attachHostConnection);
-        openLobby(false);
+        setRoleSafe(null);
+        setStatus('error');
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not connect to the room service. Check your connection and try again.',
+        );
       });
-
-      peer.on('disconnected', () => {
-        if (leavingRef.current || runIdRef.current !== runId || peerRef.current !== peer) return;
-        window.setTimeout(() => {
-          if (!leavingRef.current && peerRef.current === peer && !peer.destroyed) {
-            try {
-              peer.reconnect();
-            } catch {
-              /* destroyed */
-            }
-          }
-        }, 1200);
-      });
-
-      peer.on('error', (err) => {
-        window.clearTimeout(fallback);
-        if (!opened && !settled) {
-          if (err.type === 'unavailable-id' && attempt < 4) {
-            try {
-              peer.destroy();
-            } catch {
-              /* ignore */
-            }
-            tryCreate(attempt + 1);
-            return;
-          }
-          if (runIdRef.current === runId) openLobby(true);
-        }
-      });
-    };
-
-    tryCreate(0);
   };
 
   const joinRoom = (rawCode: string, profile: PlayerProfile) => {
@@ -895,73 +835,73 @@ export function useMultiplayer(): MultiplayerApi {
     setRoomCode(code);
     setSnapshot(null);
 
-    let peer: Peer;
-    try {
-      peer = new Peer({ debug: 0 });
-    } catch {
-      handleClientDisconnect('Could not start the connection. Check your network and try again.');
-      return;
-    }
-    peerRef.current = peer;
-
-    peer.on('open', () => {
-      if (runIdRef.current !== runId || peerRef.current !== peer) return;
-      let conn: DataConnection;
-      try {
-        conn = peer.connect(`${PEER_PREFIX}${code}`, { reliable: true });
-      } catch {
-        handleClientDisconnect('Could not connect to the room.');
-        return;
-      }
-      connRef.current = conn;
-
-      conn.on('open', () => {
-        if (runIdRef.current !== runId) return;
-        setStatus('connected');
-        clockOffsetRef.current = 0;
-        const join: ClientMessage = {
-          type: 'JOIN',
-          player: { id: selfId, name: sanitizeName(profile.name), avatar: profile.avatar || '🎓' },
-        };
-        try {
-          conn.send(join);
-        } catch {
-          handleClientDisconnect('Could not reach the host.');
-        }
-      });
-
-      conn.on('data', (data) => {
-        const msg = data as ServerMessage;
-        if (msg && msg.type === 'REJECTED') {
-          handleClientDisconnect(msg.reason || 'The host closed the room.');
+    openAblyClient(selfId)
+      .then((client) => {
+        if (runIdRef.current !== runId) {
+          try {
+            client.close();
+          } catch {
+            /* ignore */
+          }
           return;
         }
-        if (msg && msg.type === 'SNAPSHOT' && msg.snapshot) {
-          clockOffsetRef.current = Date.now() - msg.snapshot.serverNow;
-          setSnapshot(msg.snapshot);
-          if (msg.snapshot.roomCode) setRoomCode(msg.snapshot.roomCode);
-        }
+        ablyRef.current = client;
+        const ch = roomChannel(client, code);
+        channelRef.current = ch;
+
+        let joinTimer: number | null = window.setTimeout(() => {
+          joinTimer = null;
+          if (runIdRef.current !== runId) return;
+          handleClientDisconnect(`No room found with code ${code}. Check the code and try again.`);
+        }, 8000);
+        const clearJoinTimer = () => {
+          if (joinTimer !== null) {
+            window.clearTimeout(joinTimer);
+            joinTimer = null;
+          }
+        };
+
+        ch.subscribe('host', (msg) => {
+          if (runIdRef.current !== runId) return;
+          const data = (msg as { data?: unknown }).data as ServerMessage | undefined;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'REJECTED') {
+            if (data.to && data.to !== selfId) return;
+            clearJoinTimer();
+            handleClientDisconnect(data.reason || 'The host closed the room.');
+            return;
+          }
+          if (data.type === 'CLOSED') {
+            clearJoinTimer();
+            handleClientDisconnect(data.reason || 'The host closed the room.');
+            return;
+          }
+          if (data.type === 'SNAPSHOT' && data.snapshot) {
+            clearJoinTimer();
+            clockOffsetRef.current = Date.now() - data.snapshot.serverNow;
+            setSnapshot(data.snapshot);
+            if (data.snapshot.roomCode) setRoomCode(data.snapshot.roomCode);
+            setStatus('connected');
+          }
+        });
+
+        const join: ClientMessage = {
+          type: 'JOIN',
+          from: selfId,
+          player: { id: selfId, name: sanitizeName(profile.name), avatar: profile.avatar || '🎓' },
+        };
+        void ch.publish('client', join).catch(() => {
+          /* the join timer shows the error if this never reaches the host */
+        });
+      })
+      .catch((err) => {
+        if (runIdRef.current !== runId) return;
+        handleClientDisconnect(
+          err instanceof Error
+            ? err.message
+            : 'Could not connect to the room service. Check your connection and try again.',
+        );
       });
-
-      conn.on('close', () => handleClientDisconnect('The host closed the room.'));
-      conn.on('error', () => handleClientDisconnect('Connection to the host failed.'));
-    });
-
-    peer.on('error', (err) => {
-      if (leavingRef.current || runIdRef.current !== runId) return;
-      if (err.type === 'peer-unavailable') {
-        handleClientDisconnect(`No room found with code ${code}. Check the code and try again.`);
-      } else {
-        handleClientDisconnect('Could not connect to the room server. Check your network and try again.');
-      }
-    });
-
-    peer.on('disconnected', () => {
-      if (leavingRef.current || runIdRef.current !== runId || peerRef.current !== peer) return;
-      if (!connRef.current || !connRef.current.open) {
-        handleClientDisconnect('Lost connection to the room server. Please try again.');
-      }
-    });
   };
 
   /* --------------------------- public API ----------------------------- */
@@ -972,14 +912,12 @@ export function useMultiplayer(): MultiplayerApi {
       if (h) handleAction(h, selfIdRef.current, action);
       return;
     }
-    const conn = connRef.current;
-    if (conn && conn.open) {
-      try {
-        const msg: ClientMessage = { type: 'ACTION', action };
-        conn.send(msg);
-      } catch {
+    const ch = channelRef.current;
+    if (ch) {
+      const msg: ClientMessage = { type: 'ACTION', from: selfIdRef.current, action };
+      void ch.publish('client', msg).catch(() => {
         /* ignore */
-      }
+      });
     }
   };
 
@@ -1018,12 +956,30 @@ export function useMultiplayer(): MultiplayerApi {
   const playAgain = () => sendAction({ type: 'PLAY_AGAIN' });
 
   const leave = () => {
-    cleanup();
-    setRoleSafe(null);
-    setStatus('idle');
-    setError(null);
-    setRoomCode(null);
-    setSnapshot(null);
+    const ch = channelRef.current;
+    const roleNow = roleRef.current;
+    const sent = ch
+      ? roleNow === 'host'
+        ? ch.publish('host', { type: 'CLOSED', reason: 'The host closed the room.' } as ServerMessage)
+        : roleNow === 'client'
+          ? ch.publish('client', { type: 'LEAVE', from: selfIdRef.current } as ClientMessage)
+          : null
+      : null;
+    leavingRef.current = true;
+    const finish = () => {
+      cleanup();
+      setRoleSafe(null);
+      setStatus('idle');
+      setError(null);
+      setRoomCode(null);
+      setSnapshot(null);
+    };
+    if (sent) {
+      // Give the goodbye message a moment to leave before closing the channel.
+      window.setTimeout(finish, 350);
+    } else {
+      finish();
+    }
   };
 
   const getServerNow = useCallback(() => {
@@ -1035,26 +991,15 @@ export function useMultiplayer(): MultiplayerApi {
     return () => {
       leavingRef.current = true;
       clearTimers();
-      connsRef.current.forEach((c) => {
-        try {
-          c.close();
-        } catch {
-          /* ignore */
-        }
-      });
-      if (connRef.current) {
-        try {
-          connRef.current.close();
-        } catch {
-          /* ignore */
-        }
+      try {
+        channelRef.current?.unsubscribe();
+      } catch {
+        /* ignore */
       }
-      if (peerRef.current) {
-        try {
-          peerRef.current.destroy();
-        } catch {
-          /* ignore */
-        }
+      try {
+        ablyRef.current?.close();
+      } catch {
+        /* ignore */
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

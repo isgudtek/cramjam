@@ -7,7 +7,7 @@ import { makeId } from './names';
 const PDFJS_VERSION = '4.10.38';
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`;
 
-export type LlmProvider = 'openrouter' | 'gemini' | 'openai';
+export type LlmProvider = 'nebius' | 'gemini' | 'openai';
 
 export const STORAGE_KEYS = {
   provider: 'cramjam_llm_provider',
@@ -15,21 +15,19 @@ export const STORAGE_KEYS = {
 };
 
 /**
- * Built-in OpenRouter key for CramJam's free models, injected at build time
- * from the VITE_OPENROUTER_KEY env var (never committed to the repo).
- * Users can still paste their own OpenRouter, Gemini or OpenAI key (BYOK).
+ * Public URL of the CramJam Cloudflare Worker (POST /ai).
+ * The Worker holds the Nebius AI key as a secret, so no key is in this bundle.
+ * Users can still paste their own Gemini or OpenAI key (BYOK).
  */
-export const OPENROUTER_DEFAULT_KEY: string = (
-  (import.meta.env.VITE_OPENROUTER_KEY as string | undefined) ?? ''
-).trim();
+export const AI_PROXY_URL: string = (
+  (import.meta.env.VITE_AI_PROXY_URL as string | undefined)?.trim() ||
+  'https://cramjam-api.tazzcderq.workers.dev/ai'
+);
 
-/** Free OpenRouter models, tried in order until one answers with usable JSON. */
-const OPENROUTER_FREE_MODELS = [
-  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'nvidia/nemotron-3.5-lightning:free',
-  'nvidia/nemotron-3.5-super-vl:free',
-  'google/gemma-4-31b-it:free',
-  'google/gemma-4-26b-a4b-it:free',
+/** Free Nebius models, tried in order until one answers with usable JSON. */
+const NEBIUS_MODELS = [
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017-fast',
+  'Qwen/Qwen3-30B-A3B-Instruct-2507',
 ];
 
 const MAX_PDF_PAGES = 30;
@@ -222,6 +220,8 @@ Rules:
 - Use only facts from the material. Do not use outside knowledge.
 - Test the main ideas, not small details or dates.
 - Each question must make sense on its own, with one clearly correct answer.
+- Every question must have ENOUGH CONTEXT so a student can guess the blank meaningfully from the visible sentence alone. Do not write short or vague sentences with little context. The visible part must be a complete, informative sentence or two that points to one clear answer.
+- Keep the blank short (1 to 3 words). Do not hide long phrases or whole clauses. The answer word must fit the grammar of the sentence.
 - Each "answer" and "concept" must be copied from the material.
 - Each question must have a different answer.
 - "botBluffs" are 3 WRONG answers that are the SAME KIND OF THING as the answer. If the answer is a person's role (poet), bluffs must be other roles (writer, scientist, painter). If the answer is a place, bluffs must be other places of the same level. If the answer is a number or date, bluffs must be other numbers or dates. If the answer is a process, bluffs must be other processes. Match the grammar too: same word type, same singular or plural form, same style and length. Never use a different kind of thing.
@@ -388,8 +388,8 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
   };
 }
 
-const MODEL_TIMEOUT_MS = 50000;
-const FREE_BUDGET_MS = 75000;
+const MODEL_TIMEOUT_MS = 35000;
+const FREE_BUDGET_MS = 60000;
 const BYOK_TIMEOUT_MS = 45000;
 
 async function callGemini(text: string, apiKey: string): Promise<string> {
@@ -418,27 +418,16 @@ async function callGemini(text: string, apiKey: string): Promise<string> {
   return out;
 }
 
-async function callOpenRouterModel(
-  text: string,
-  apiKey: string,
-  model: string,
-  timeoutMs: number,
-): Promise<string> {
+async function callNebiusModel(text: string, model: string, timeoutMs: number): Promise<string> {
   const res = await fetchWithTimeout(
-    'https://openrouter.ai/api/v1/chat/completions',
+    AI_PROXY_URL,
     {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        'HTTP-Referer': 'https://isgudtek.github.io/cramjam/',
-        'X-Title': 'CramJam',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        temperature: 0.8,
-        // Free models are reasoning models: they need room for thinking plus the JSON answer.
-        max_tokens: 6000,
+        temperature: 0.7,
+        max_tokens: 3000,
         messages: [
           { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
           { role: 'user', content: buildPrompt(text) },
@@ -449,36 +438,29 @@ async function callOpenRouterModel(
   );
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    throw new Error(`OpenRouter request failed (${res.status}). ${detail.slice(0, 140)}`);
+    throw new Error(`AI request failed (${res.status}). ${detail.slice(0, 140)}`);
   }
   const data = (await res.json()) as {
-    choices?: { message?: { content?: string | null; reasoning?: string | null } }[];
+    choices?: { message?: { content?: string | null } }[];
   };
-  const msg = data.choices?.[0]?.message;
-  // Some free reasoning models put the answer in `reasoning` when content is empty.
-  const out = (msg?.content || msg?.reasoning || '').trim();
-  if (!out) throw new Error('OpenRouter returned an empty response.');
+  const out = (data.choices?.[0]?.message?.content ?? '').trim();
+  if (!out) throw new Error('The AI returned an empty response.');
   return out;
 }
 
 /**
- * Try each free OpenRouter model in order; return the first usable deck raw text.
+ * Try each Nebius model in order; return the first usable deck raw text.
  * Each model has a time limit, and the whole loop has a budget, so the UI never hangs.
  */
-async function callOpenRouter(
-  text: string,
-  apiKey: string,
-  onStatus?: (message: string) => void,
-): Promise<string> {
+async function callNebius(text: string, onStatus?: (message: string) => void): Promise<string> {
   let lastError: unknown = null;
   const deadline = Date.now() + FREE_BUDGET_MS;
-  for (let i = 0; i < OPENROUTER_FREE_MODELS.length; i++) {
+  for (let i = 0; i < NEBIUS_MODELS.length; i++) {
     const left = deadline - Date.now();
     if (left < 4000) break;
-    const model = OPENROUTER_FREE_MODELS[i];
-    onStatus?.(`Trying free model ${i + 1} of ${OPENROUTER_FREE_MODELS.length}…`);
+    onStatus?.(i === 0 ? 'Asking the AI…' : 'Trying a second AI model…');
     try {
-      const raw = await callOpenRouterModel(text, apiKey, model, Math.min(MODEL_TIMEOUT_MS, left));
+      const raw = await callNebiusModel(text, NEBIUS_MODELS[i], Math.min(MODEL_TIMEOUT_MS, left));
       // Reject answers that are not a usable, grounded question list before trying the next model.
       normalizeDeck(raw, 'probe', text);
       return raw;
@@ -486,9 +468,7 @@ async function callOpenRouter(
       lastError = e;
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('All free OpenRouter models are busy. Try again, or add your own key.');
+  throw lastError instanceof Error ? lastError : new Error('The AI is busy. Try again.');
 }
 
 async function callOpenAI(text: string, apiKey: string): Promise<string> {
@@ -530,19 +510,17 @@ export async function generateDeckWithAI(
   onStatus?: (message: string) => void,
 ): Promise<Deck> {
   let raw: string;
-  if (provider === 'openrouter') {
-    const effectiveKey = apiKey.trim() || OPENROUTER_DEFAULT_KEY;
-    if (!effectiveKey) {
-      throw new Error('No OpenRouter key is configured. Paste your own key, or switch to offline mode.');
-    }
-    raw = await callOpenRouter(text, effectiveKey, onStatus);
+  if (provider === 'nebius') {
+    raw = await callNebius(text, onStatus);
   } else if (provider === 'gemini') {
+    if (!apiKey.trim()) throw new Error('Paste your Gemini API key, or use the free AI.');
     raw = await callGemini(text, apiKey);
   } else {
+    if (!apiKey.trim()) throw new Error('Paste your OpenAI API key, or use the free AI.');
     raw = await callOpenAI(text, apiKey);
   }
   const deck = normalizeDeck(raw, title, text);
-  deck.emoji = provider === 'openrouter' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
+  deck.emoji = provider === 'nebius' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
   deck.accent = provider === 'gemini' ? 'amber' : 'cyan';
   return deck;
 }

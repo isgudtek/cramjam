@@ -26,7 +26,8 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+          VITE_AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}
+          VITE_ABLY_AUTH_URL: ${{ vars.ABLY_AUTH_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
