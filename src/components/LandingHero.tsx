@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
   Bot,
   FileUp,
@@ -42,6 +43,7 @@ export function LandingHero({
     return [clean[0] ?? '', clean[1] ?? '', clean[2] ?? '', clean[3] ?? ''];
   });
   const inputsRef = useRef<(HTMLInputElement | null)[]>([]);
+  const arenaRef = useRef<HTMLDivElement | null>(null);
   const joinReady = code.every((c) => c.length === 1);
 
   useEffect(() => {
@@ -153,6 +155,23 @@ export function LandingHero({
             <Shuffle size={13} /> Reroll
           </button>
         </div>
+
+        <div className="mt-7 flex justify-center sm:mt-8">
+          <button
+            type="button"
+            onClick={() => {
+              sound.pop();
+              arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            aria-label="Start: scroll to Create Study Arena and Join With Code"
+            className="group inline-flex flex-col items-center gap-2 rounded-full px-5 py-2 text-[13px] font-semibold tracking-tight text-ink transition-opacity hover:opacity-80"
+          >
+            Start
+            <span className="grid h-10 w-10 animate-bounce place-items-center rounded-full bg-white text-ink shadow-card ring-1 ring-black/5 [animation-duration:2s] motion-reduce:animate-none">
+              <ArrowDown size={18} />
+            </span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -163,7 +182,7 @@ export function LandingHero({
       )}
 
       {/* Two action cards */}
-      <div className="mt-14 grid gap-4 md:grid-cols-2">
+      <div ref={arenaRef} className="mt-10 grid scroll-mt-24 gap-4 md:mt-12 md:grid-cols-2">
         {/* Create */}
         <section className="card flex flex-col p-7 sm:p-8">
           <div className="flex items-start justify-between">
