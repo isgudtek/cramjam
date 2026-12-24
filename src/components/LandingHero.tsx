@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { GameMode, PlayerProfile } from '../types';
+import logo from '../assets/logo.webp';
 import { randomAvatar, randomName } from '../utils/names';
 import { sound } from '../utils/sound';
 
@@ -110,8 +111,15 @@ export function LandingHero({
           </span>
         </div>
 
-        <h1 className="mt-5 text-5xl font-semibold leading-[1.05] tracking-[-0.045em] text-ink sm:text-7xl">
-          CramJam
+        <h1 className="mx-auto mt-6 flex justify-center">
+          <img
+            src={logo}
+            alt="CramJam"
+            width={720}
+            height={464}
+            className="h-auto w-full max-w-[300px] select-none sm:max-w-[400px]"
+            draggable={false}
+          />
         </h1>
         <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-muted sm:text-xl">
           Bluff your friends. Raid the exam boss. Walk away with a 60-second cheat sheet.{' '}

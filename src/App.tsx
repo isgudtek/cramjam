@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, LogOut, Volume2, VolumeX, Zap } from 'lucide-react';
+import { AlertTriangle, LogOut, Volume2, VolumeX } from 'lucide-react';
+import logoSm from './assets/logo-sm.webp';
 import type { Deck, GameMode, PlayerProfile } from './types';
 import { PRESET_DECKS } from './data/presetDecks';
 import { useMultiplayer } from './hooks/useMultiplayer';
@@ -197,10 +198,14 @@ export default function App() {
       <header className="toolbar glass" data-refract="0.9" data-refract-blur="12">
         <div className="mx-auto flex h-full w-full max-w-5xl items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-2.5">
-            <span className="grid h-7 w-7 place-items-center rounded-[8px] bg-accent text-white">
-              <Zap size={15} fill="currentColor" strokeWidth={0} />
-            </span>
-            <span className="text-[17px] font-semibold tracking-tight text-ink">CramJam</span>
+            <img
+              src={logoSm}
+              alt="CramJam"
+              width={96}
+              height={62}
+              className="h-10 w-auto select-none"
+              draggable={false}
+            />
           </div>
 
           <div className="flex items-center gap-1.5">
