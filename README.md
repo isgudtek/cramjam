@@ -58,8 +58,9 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
    - **Create from YouTube video**: paste a video link and click **Get video script**. The app reads the captions (spoken script), not the page text.
    - You can edit the imported text in the text box before you generate.
    - Choose a model: **Free** (OpenRouter free models, works with no key), **Gemini** or **OpenAI** (BYOK).
-       - Click **Generate**. Free AI can take up to about a minute. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
+       - Click **Generate**. Free AI can take up to about a minute and a half. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
     - CramJam checks every AI question against your text. Questions with an answer that is not in your text are dropped, so the deck stays on topic.
+    - The AI writes questions about the main ideas, gives a short teaching explanation, and gives wrong answers of the same kind as the right answer (for example: roles for a role answer, cities for a city answer).
 4. Choose the mode and deck, then **Start Match**.
 
 ## AI providers and keys

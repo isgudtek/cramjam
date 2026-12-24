@@ -221,11 +221,13 @@ function buildPrompt(text: string): string {
 Rules:
 - Use only facts from the material. Do not use outside knowledge.
 - Test the main ideas, not small details or dates.
+- Each question must make sense on its own, with one clearly correct answer.
 - Each "answer" and "concept" must be copied from the material.
 - Each question must have a different answer.
-- "botBluffs" are 3 wrong answers that look real.
+- "botBluffs" are 3 WRONG answers that are the SAME KIND OF THING as the answer. If the answer is a person's role (poet), bluffs must be other roles (writer, scientist, painter). If the answer is a place, bluffs must be other places of the same level. If the answer is a number or date, bluffs must be other numbers or dates. If the answer is a process, bluffs must be other processes. Match the grammar too: same word type, same singular or plural form, same style and length. Never use a different kind of thing.
+- "explanation" must TEACH: 2 short sentences. First sentence says why the answer is right, using the material. Second sentence says why it matters or how to remember it.
 - If the material has fewer than 6 clear facts, write as many good questions as it supports (at least 4).
-Return only JSON: [{"concept":"2-4 words","prompt":"sentence with ______ blank","answer":"short answer","evidence":"sentence copied from the material","explanation":"why it is right","botBluffs":["x","y","z"]}]
+Return only JSON: [{"concept":"2-4 words","prompt":"sentence with ______ blank","answer":"short answer","evidence":"sentence copied from the material","explanation":"teaches the answer","botBluffs":["x","y","z"]}]
 
 STUDY MATERIAL:
 """
@@ -240,6 +242,39 @@ function stripJsonFences(raw: string): string {
   const end = s.lastIndexOf(']');
   if (start !== -1 && end !== -1 && end > start) s = s.slice(start, end + 1);
   return s.trim();
+}
+
+/** Pull the first valid JSON array out of raw model text, ignoring extra text. */
+function extractJsonArray(raw: string): unknown {
+  let s = raw.trim().replace(/^```(?:json)?\s*/i, '');
+  for (let start = s.indexOf('['); start !== -1; start = s.indexOf('[', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '[') depth++;
+      else if (ch === ']') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(s.slice(start, i + 1));
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  // Last attempt: the old fence-stripping path.
+  return JSON.parse(stripJsonFences(raw));
 }
 
 function normalizeForMatch(s: string): string {
@@ -262,8 +297,20 @@ function appearsIn(source: string, phrase: string): boolean {
   return words.length > 0 && words.every((w) => source.includes(w));
 }
 
+/** True when a bluff has the same shape as the answer (number vs word, single vs phrase). */
+function sameForm(answer: string, candidate: string): boolean {
+  const aDigits = /\d/.test(answer);
+  const cDigits = /\d/.test(candidate);
+  if (aDigits !== cDigits) return false;
+  const aOne = !/\s/.test(answer.trim());
+  const cOne = !/\s/.test(candidate.trim());
+  if (aOne && !cOne) return false;
+  if (candidate.length > Math.max(60, answer.length * 3)) return false;
+  return true;
+}
+
 function normalizeDeck(rawText: string, title: string, sourceText: string): Deck {
-  const parsed: unknown = JSON.parse(stripJsonFences(rawText));
+  const parsed: unknown = extractJsonArray(rawText);
   if (!Array.isArray(parsed)) throw new Error('The AI response was not a list of questions.');
 
   const source = normalizeForMatch(sourceText);
@@ -283,7 +330,7 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
     const bluffs = bluffsRaw
       .filter((b): b is string => typeof b === 'string')
       .map((b) => b.trim())
-      .filter((b) => b && b.toLowerCase() !== answer.toLowerCase());
+      .filter((b) => b && b.toLowerCase() !== answer.toLowerCase() && sameForm(answer, b));
 
     if (!concept || !prompt || !answer) continue;
     if (seenConcepts.has(concept.toLowerCase())) continue;
@@ -325,7 +372,9 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
     accent: 'cyan',
     questions: questions.map((q, i) => {
       const bluffs = [...q.botBluffs];
-      const others = allAnswers.filter((a) => a.toLowerCase() !== q.answer.toLowerCase());
+      const others = allAnswers.filter(
+        (a) => a.toLowerCase() !== q.answer.toLowerCase() && sameForm(q.answer, a),
+      );
       while (bluffs.length < 3 && others.length) {
         const candidate = others[(i + bluffs.length * 3) % others.length];
         if (!bluffs.some((b) => b.toLowerCase() === candidate.toLowerCase()) && candidate.toLowerCase() !== q.answer.toLowerCase()) {
@@ -339,8 +388,8 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
   };
 }
 
-const MODEL_TIMEOUT_MS = 40000;
-const FREE_BUDGET_MS = 65000;
+const MODEL_TIMEOUT_MS = 50000;
+const FREE_BUDGET_MS = 75000;
 const BYOK_TIMEOUT_MS = 45000;
 
 async function callGemini(text: string, apiKey: string): Promise<string> {
@@ -562,6 +611,7 @@ function buildClozeDeck(sentences: string[], title: string, fullText: string): D
       if (bluffs.length >= 3) break;
       const c = cand.trim();
       if (!c || c.toLowerCase() === d.word.toLowerCase()) continue;
+      if (!sameForm(d.word, c)) continue;
       if (bluffs.some((b) => b.toLowerCase() === c.toLowerCase())) continue;
       bluffs.push(c);
     }
@@ -652,7 +702,9 @@ export function generateDeckOffline(text: string, title: string): Deck {
     const pool = [...shortDefs, ...picked.map((d) => d.concept)];
     for (let step = 1; step < pool.length && bluffs.length < 3; step++) {
       const cand = pool[(i + step) % pool.length];
-      if (cand.toLowerCase() !== shortDefs[i].toLowerCase() && !bluffs.includes(cand)) bluffs.push(cand);
+      if (cand.toLowerCase() === shortDefs[i].toLowerCase() || bluffs.includes(cand)) continue;
+      if (!sameForm(shortDefs[i], cand)) continue;
+      bluffs.push(cand);
     }
     while (bluffs.length < 3) bluffs.push(['A statistical confidence interval', 'An unrelated historical event', 'A random sampling bias'][bluffs.length]);
 

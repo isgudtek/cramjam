@@ -472,7 +472,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
 
         {generating && (
           <p className="mt-4 flex items-center justify-center gap-2 text-[13px] font-medium text-muted" role="status">
-            <Loader2 size={14} className="animate-spin text-accent" /> {busyLabel} This can take up to about a minute.
+            <Loader2 size={14} className="animate-spin text-accent" /> {busyLabel} This can take up to about a minute and a half.
           </p>
         )}
 
