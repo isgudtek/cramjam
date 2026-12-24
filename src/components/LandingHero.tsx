@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowRight,
+  ChevronDown,
   Bot,
   FileUp,
   LogIn,
@@ -119,7 +119,7 @@ export function LandingHero({
             alt="CramJam"
             width={720}
             height={464}
-            className="h-auto w-full max-w-[300px] select-none sm:max-w-[400px]"
+            className="h-auto w-full max-w-[240px] select-none sm:max-w-[320px]"
             draggable={false}
           />
         </h1>
@@ -127,6 +127,24 @@ export function LandingHero({
           Bluff your friends. Raid the exam boss. Walk away with a 60-second cheat sheet.{' '}
           <span className="font-medium text-ink">No login. No downloads. Just play.</span>
         </p>
+
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              sound.pop();
+              arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            aria-label="Start: scroll to Create Study Arena and Join With Code"
+            className="group inline-flex flex-col items-center gap-0.5 rounded-2xl px-5 py-2 text-[13px] font-semibold tracking-tight text-ink transition-opacity hover:opacity-80"
+          >
+            Start
+            <ChevronDown
+              size={18}
+              className="animate-bounce text-accent [animation-duration:2s] motion-reduce:animate-none"
+            />
+          </button>
+        </div>
 
         {/* Profile picker */}
         <div className="mt-8 inline-flex flex-wrap items-center justify-center gap-3 rounded-full bg-white py-1.5 pl-1.5 pr-2 shadow-card">
@@ -153,23 +171,6 @@ export function LandingHero({
           </div>
           <button type="button" onClick={reroll} className="btn-quiet">
             <Shuffle size={13} /> Reroll
-          </button>
-        </div>
-
-        <div className="mt-7 flex justify-center sm:mt-8">
-          <button
-            type="button"
-            onClick={() => {
-              sound.pop();
-              arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-            aria-label="Start: scroll to Create Study Arena and Join With Code"
-            className="group inline-flex flex-col items-center gap-2 rounded-full px-5 py-2 text-[13px] font-semibold tracking-tight text-ink transition-opacity hover:opacity-80"
-          >
-            Start
-            <span className="grid h-10 w-10 animate-bounce place-items-center rounded-full bg-white text-ink shadow-card ring-1 ring-black/5 [animation-duration:2s] motion-reduce:animate-none">
-              <ArrowDown size={18} />
-            </span>
           </button>
         </div>
       </div>
