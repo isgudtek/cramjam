@@ -217,27 +217,17 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 }
 
 function buildPrompt(text: string): string {
-  return `You are a game designer creating questions for a study game called CramJam.
-
-From the study notes below, write exactly 6 quiz questions that test the most important concepts.
-
-Return ONLY valid JSON. No markdown, no commentary. Use this exact shape:
-[
-  {
-    "concept": "Short concept name",
-    "prompt": "A sentence with a ______ blank that asks for the answer, e.g. 'The monthly speed at which a startup spends cash is called ______.'",
-    "answer": "The real answer (short, max 60 characters)",
-    "explanation": "One or two sentences explaining why the answer is right.",
-    "botBluffs": ["plausible wrong answer 1", "plausible wrong answer 2", "plausible wrong answer 3"]
-  }
-]
-
+  return `Make 6 quiz questions from the study material below.
 Rules:
-- Each "botBluffs" entry must be a believable but WRONG answer a student might invent.
-- Do not repeat concepts.
-- Use plain English and keep answers under 60 characters.
+- Use only facts from the material. Do not use outside knowledge.
+- Test the main ideas, not small details or dates.
+- Each "answer" and "concept" must be copied from the material.
+- Each question must have a different answer.
+- "botBluffs" are 3 wrong answers that look real.
+- If the material has fewer than 6 clear facts, write as many good questions as it supports (at least 4).
+Return only JSON: [{"concept":"2-4 words","prompt":"sentence with ______ blank","answer":"short answer","evidence":"sentence copied from the material","explanation":"why it is right","botBluffs":["x","y","z"]}]
 
-STUDY NOTES:
+STUDY MATERIAL:
 """
 ${text.slice(0, MAX_CHARS)}
 """`;
@@ -252,12 +242,34 @@ function stripJsonFences(raw: string): string {
   return s.trim();
 }
 
-function normalizeDeck(rawText: string, title: string): Deck {
+function normalizeForMatch(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9%\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** True when the answer-like phrase is grounded in the source text. */
+function appearsIn(source: string, phrase: string): boolean {
+  const n = normalizeForMatch(phrase);
+  if (!n || n.length < 2) return false;
+  if (source.includes(n)) return true;
+  const stripped = n.replace(/^(the|a|an)\s+/, '');
+  if (stripped !== n && stripped.length >= 3 && source.includes(stripped)) return true;
+  // Lenient: every content word (4+ letters) appears somewhere in the source.
+  const words = stripped.split(' ').filter((w) => w.length >= 4);
+  return words.length > 0 && words.every((w) => source.includes(w));
+}
+
+function normalizeDeck(rawText: string, title: string, sourceText: string): Deck {
   const parsed: unknown = JSON.parse(stripJsonFences(rawText));
   if (!Array.isArray(parsed)) throw new Error('The AI response was not a list of questions.');
 
+  const source = normalizeForMatch(sourceText);
   const questions: Question[] = [];
   const seenConcepts = new Set<string>();
+  let droppedOffTopic = 0;
 
   for (const item of parsed) {
     if (!item || typeof item !== 'object') continue;
@@ -265,6 +277,7 @@ function normalizeDeck(rawText: string, title: string): Deck {
     const concept = typeof obj.concept === 'string' ? obj.concept.trim() : '';
     const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
     const answer = typeof obj.answer === 'string' ? obj.answer.trim() : '';
+    const evidence = typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
     const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
     const bluffsRaw = Array.isArray(obj.botBluffs) ? obj.botBluffs : [];
     const bluffs = bluffsRaw
@@ -274,6 +287,14 @@ function normalizeDeck(rawText: string, title: string): Deck {
 
     if (!concept || !prompt || !answer) continue;
     if (seenConcepts.has(concept.toLowerCase())) continue;
+    if (questions.some((q) => q.answer.toLowerCase() === answer.toLowerCase())) continue;
+
+    // Drop questions that are not grounded in the study material.
+    const grounded = appearsIn(source, answer) || (appearsIn(source, concept) && appearsIn(source, evidence));
+    if (!grounded) {
+      droppedOffTopic++;
+      continue;
+    }
     seenConcepts.add(concept.toLowerCase());
 
     questions.push({
@@ -287,7 +308,11 @@ function normalizeDeck(rawText: string, title: string): Deck {
   }
 
   if (questions.length < 4) {
-    throw new Error('The AI returned too few usable questions. Try more detailed notes or another model.');
+    throw new Error(
+      droppedOffTopic > 0
+        ? 'The AI wrote questions that were not in your notes. Try again, or use more detailed notes.'
+        : 'The AI returned too few usable questions. Try more detailed notes or another model.',
+    );
   }
 
   // Backfill missing bluffs from other answers so every question is playable.
@@ -314,8 +339,8 @@ function normalizeDeck(rawText: string, title: string): Deck {
   };
 }
 
-const MODEL_TIMEOUT_MS = 24000;
-const FREE_BUDGET_MS = 50000;
+const MODEL_TIMEOUT_MS = 40000;
+const FREE_BUDGET_MS = 65000;
 const BYOK_TIMEOUT_MS = 45000;
 
 async function callGemini(text: string, apiKey: string): Promise<string> {
@@ -405,8 +430,8 @@ async function callOpenRouter(
     onStatus?.(`Trying free model ${i + 1} of ${OPENROUTER_FREE_MODELS.length}…`);
     try {
       const raw = await callOpenRouterModel(text, apiKey, model, Math.min(MODEL_TIMEOUT_MS, left));
-      // Reject answers that are not a usable question list before trying the next model.
-      normalizeDeck(raw, 'probe');
+      // Reject answers that are not a usable, grounded question list before trying the next model.
+      normalizeDeck(raw, 'probe', text);
       return raw;
     } catch (e) {
       lastError = e;
@@ -467,7 +492,7 @@ export async function generateDeckWithAI(
   } else {
     raw = await callOpenAI(text, apiKey);
   }
-  const deck = normalizeDeck(raw, title);
+  const deck = normalizeDeck(raw, title, text);
   deck.emoji = provider === 'openrouter' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
   deck.accent = provider === 'gemini' ? 'amber' : 'cyan';
   return deck;
@@ -477,7 +502,7 @@ export async function generateDeckWithAI(
  * Last-resort offline builder: blank out the key word of ordinary sentences.
  * Used when the notes have no clear "Term is definition" sentences.
  */
-function buildClozeDeck(sentences: string[], title: string): Deck {
+function buildClozeDeck(sentences: string[], title: string, fullText: string): Deck {
   const STOP = new Set([
     'about', 'after', 'again', 'against', 'also', 'because', 'been', 'before', 'being', 'between', 'both',
     'could', 'does', 'doing', 'down', 'during', 'each', 'from', 'have', 'having', 'here', 'into', 'just',
@@ -486,17 +511,36 @@ function buildClozeDeck(sentences: string[], title: string): Deck {
     'where', 'which', 'while', 'will', 'with', 'would', 'your', 'which', 'there', 'really', 'thing',
     'things', 'right', 'well', 'much', 'many', 'make', 'makes', 'made', 'like', 'need', 'needs', 'want',
     'know', 'think', 'going', 'gonna', 'yeah', 'okay', 'actually', 'basically', 'something', 'someone',
+    'today', 'every', 'always', 'never', 'still', 'first', 'second', 'third', 'since', 'until', 'while',
+    'using', 'used', 'uses', 'says', 'said', 'talk', 'talking', 'important', 'different', 'example',
+    'happens', 'happen', 'occurs', 'occur', 'contains', 'contain', 'produces', 'produce', 'absorbs',
+    'absorb', 'reflects', 'reflect', 'turns', 'turn', 'called', 'named', 'known', 'gives', 'give',
+    'takes', 'take', 'comes', 'come', 'goes', 'looks', 'look', 'shows', 'show', 'helps', 'help',
+    'starts', 'start', 'works', 'work', 'parts', 'part', 'kinds', 'kind', 'types', 'type', 'forms',
+    'form', 'main', 'often', 'usually', 'simply', 'process', 'processes', 'reverse',
   ]);
+
+  const freq = new Map<string, number>();
+  for (const w of fullText.toLowerCase().match(/[a-z][a-z-]{4,}/g) ?? []) {
+    if (STOP.has(w) || w.length < 5) continue;
+    freq.set(w, (freq.get(w) ?? 0) + 1);
+  }
+  const keyTerms = [...freq.entries()]
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .map(([w]) => w);
+
+  const score = (w: string) => (freq.get(w.toLowerCase()) ?? 0) * 100 + Math.min(w.length, 12);
 
   const drafts: { sentence: string; word: string }[] = [];
   const seenWords = new Set<string>();
   for (const sentence of sentences) {
+    if (sentence.split(/\s+/).length < 6) continue;
     const words = sentence.match(/[A-Za-z][A-Za-z-]{4,}/g) ?? [];
     let best = '';
     for (const w of words) {
       const low = w.toLowerCase();
       if (STOP.has(low) || seenWords.has(low)) continue;
-      if (w.length > best.length) best = w;
+      if (!best || score(w) > score(best)) best = w;
     }
     if (!best || best.length < 5) continue;
     seenWords.add(best.toLowerCase());
@@ -511,21 +555,28 @@ function buildClozeDeck(sentences: string[], title: string): Deck {
   }
 
   const answers = drafts.map((d) => d.word);
-  const questions: Question[] = drafts.map((d, i) => {
+  const questions: Question[] = drafts.map((d) => {
     const bluffs: string[] = [];
-    for (let step = 1; step < answers.length && bluffs.length < 3; step++) {
-      const cand = answers[(i + step) % answers.length];
-      if (cand.toLowerCase() !== d.word.toLowerCase() && !bluffs.includes(cand)) bluffs.push(cand);
+    const pool = [...answers, ...keyTerms, ...keyTerms.map((w) => w[0].toUpperCase() + w.slice(1))];
+    for (const cand of pool) {
+      if (bluffs.length >= 3) break;
+      const c = cand.trim();
+      if (!c || c.toLowerCase() === d.word.toLowerCase()) continue;
+      if (bluffs.some((b) => b.toLowerCase() === c.toLowerCase())) continue;
+      bluffs.push(c);
     }
     while (bluffs.length < 3) bluffs.push(['energy', 'water', 'light'][bluffs.length]);
-    const blanked = d.sentence.replace(new RegExp(`\\b${d.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`), '______');
+    const blanked = d.sentence.replace(
+      new RegExp(`\\b${d.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
+      '______',
+    );
     return {
       id: makeId(8),
       concept: d.word.slice(0, 60),
       prompt: blanked.slice(0, 260),
       answer: d.word.slice(0, 80),
       explanation: d.sentence.slice(0, 320),
-      botBluffs: bluffs,
+      botBluffs: bluffs.slice(0, 3),
     };
   });
 
@@ -587,7 +638,7 @@ export function generateDeckOffline(text: string, title: string): Deck {
   const picked = [...byConcept.values()].filter((d) => d.definition.length >= 12).slice(0, 8);
   if (picked.length < 4) {
     // No definition-style sentences (e.g. a transcript). Fall back to key-word cloze questions.
-    return buildClozeDeck(sentences, title);
+    return buildClozeDeck(sentences, title, clean);
   }
 
   const shortDefs = picked.map((d) => {
@@ -598,8 +649,9 @@ export function generateDeckOffline(text: string, title: string): Deck {
 
   const questions: Question[] = picked.map((d, i) => {
     const bluffs: string[] = [];
-    for (let step = 1; step < shortDefs.length && bluffs.length < 3; step++) {
-      const cand = shortDefs[(i + step) % shortDefs.length];
+    const pool = [...shortDefs, ...picked.map((d) => d.concept)];
+    for (let step = 1; step < pool.length && bluffs.length < 3; step++) {
+      const cand = pool[(i + step) % pool.length];
       if (cand.toLowerCase() !== shortDefs[i].toLowerCase() && !bluffs.includes(cand)) bluffs.push(cand);
     }
     while (bluffs.length < 3) bluffs.push(['A statistical confidence interval', 'An unrelated historical event', 'A random sampling bias'][bluffs.length]);

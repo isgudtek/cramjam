@@ -74,11 +74,11 @@ export function Lobby({
             </span>
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Invite your cram crew</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-muted">
-              Share the code or the link. Friends join instantly with no account.
+              Share the code or the link. Friends enter the code on the home page, then press Join Room. No account needed.
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              <span className="font-semibold text-ink">Join window:</span> friends can join any time while you stay on
-              this lobby screen. There is no time limit. When you press <span className="font-semibold text-ink">Start Match</span>, the room locks and no new players can join.
+              <span className="font-semibold text-ink">Join window:</span> no timer. Friends can join for as long as you
+              stay on this lobby screen. When you press <span className="font-semibold text-ink">Start Match</span>, the room locks and new players cannot join.
             </p>
           </div>
           <div className="flex flex-col items-center gap-3">

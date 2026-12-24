@@ -192,8 +192,11 @@ export function LandingHero({
           </div>
           <h2 className="mt-5 text-2xl font-semibold tracking-tight text-ink">Join With Code</h2>
           <p className="mt-2 text-[15px] leading-relaxed text-muted">
-            Enter the 4-letter room code your host shared. You can join any time while the host is in the lobby (no time
-            limit). The room locks when the host starts the match.
+            Ask the host for the 4-letter room code. Type it above and press <span className="font-semibold text-ink">Join Room</span>. That is all.
+          </p>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">
+            There is no timer. You can join for as long as the host stays in the lobby. When the host presses{' '}
+            <span className="font-semibold text-ink">Start Match</span>, the room locks and new players cannot join.
           </p>
           <form
             className="mt-6"

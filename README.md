@@ -58,14 +58,15 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
    - **Create from YouTube video**: paste a video link and click **Get video script**. The app reads the captions (spoken script), not the page text.
    - You can edit the imported text in the text box before you generate.
    - Choose a model: **Free** (OpenRouter free models, works with no key), **Gemini** or **OpenAI** (BYOK).
-   - Click **Generate**. Free AI can take up to about 50 seconds. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
+       - Click **Generate**. Free AI can take up to about a minute. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
+    - CramJam checks every AI question against your text. Questions with an answer that is not in your text are dropped, so the deck stays on topic.
 4. Choose the mode and deck, then **Start Match**.
 
 ## AI providers and keys
 
 | Option | Needs a key? | Notes |
 | --- | --- | --- |
-| Free (OpenRouter) | No | Uses CramJam's built-in OpenRouter key and free models. Tries several models until one answers. Free models can be busy; try again or add your own key. |
+| Free (OpenRouter) | No | Uses CramJam's built-in OpenRouter key and free models. Tries several models until one answers. Free models can be busy; try again or add your own key. Answers that are not in your text are dropped. |
 | OpenRouter (own key) | Yes | Same provider, your own limits. |
 | Google Gemini | Yes | `gemini-2.0-flash`. |
 | OpenAI | Yes | `gpt-4o-mini`. |
