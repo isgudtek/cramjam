@@ -194,7 +194,9 @@ export function LandingHero({
           </div>
           <h2 className="mt-5 text-2xl font-semibold tracking-tight text-ink">Create Study Arena</h2>
           <p className="mt-2 flex-1 text-[15px] leading-relaxed text-muted">
-            Spin up a room, get a 4-letter code, and invite friends from any device. Pick a deck or generate one from your own notes.
+            Spin up a room, get a 4-letter code, and invite friends from any device. Pick a deck or build a
+            self-assessment quiz from your own study material: lecture notes, a PDF or Word file, a webpage link, or a
+            YouTube video with captions.
           </p>
           <button
             type="button"
