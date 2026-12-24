@@ -2,6 +2,36 @@ import { Crown, Flame, Timer } from 'lucide-react';
 import type { Player, Snapshot } from '../types';
 
 /* ------------------------------------------------------------------ */
+/* Question prompt (blank filled with the answer when revealed)        */
+/* ------------------------------------------------------------------ */
+
+export function PromptText({ prompt, answer, filled = false }: { prompt: string; answer: string; filled?: boolean }) {
+  if (!filled) return <>{prompt}</>;
+  const blank = /_{2,}/;
+  const filledAnswer = (
+    <span className="mx-0.5 inline-block rounded-lg bg-positive/10 px-1.5 font-bold text-positive">{answer}</span>
+  );
+  if (blank.test(prompt)) {
+    const parts = prompt.split(blank);
+    return (
+      <>
+        {parts.map((part, i) => (
+          <span key={i}>
+            {part}
+            {i < parts.length - 1 && filledAnswer}
+          </span>
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {prompt} {filledAnswer}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Timer bar                                                           */
 /* ------------------------------------------------------------------ */
 

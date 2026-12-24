@@ -3,7 +3,7 @@ import { ArrowRight, Check, Eye, Lock, PenLine, Skull, Sparkles, Vote } from 'lu
 import type { Snapshot } from '../types';
 import { useNow } from '../hooks/useNow';
 import { sound } from '../utils/sound';
-import { Leaderboard, PlayerProgress, RoundIntro, ScoreStrip, TimerBar } from './SharedStages';
+import { Leaderboard, PlayerProgress, PromptText, RoundIntro, ScoreStrip, TimerBar } from './SharedStages';
 
 interface BluffGameProps {
   snapshot: Snapshot;
@@ -101,7 +101,9 @@ export function BluffGame({ snapshot, selfId, isHost, getServerNow, onSubmit, on
       {/* Question card */}
       <div className="card p-6 sm:p-7">
         <span className="pill mb-3">{question.concept}</span>
-        <p className="text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">{question.prompt}</p>
+        <p className="text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">
+          <PromptText prompt={question.prompt} answer={question.answer} filled={snapshot.phase === 'REVEAL'} />
+        </p>
       </div>
 
       {/* ---------------- SUBMIT ---------------- */}
