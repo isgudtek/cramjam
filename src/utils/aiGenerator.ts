@@ -1,0 +1,444 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import type { Deck, Question } from '../types';
+import { makeId } from './names';
+
+// Keep the worker on a CDN so Vite does not try to bundle the pdf.js worker.
+// The version MUST match the installed pdfjs-dist package (checked in tests).
+const PDFJS_VERSION = '4.10.38';
+pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`;
+
+export type LlmProvider = 'openrouter' | 'gemini' | 'openai';
+
+export const STORAGE_KEYS = {
+  provider: 'cramjam_llm_provider',
+  key: 'cramjam_llm_key',
+};
+
+/**
+ * Built-in OpenRouter key for CramJam's free models, injected at build time
+ * from the VITE_OPENROUTER_KEY env var (never committed to the repo).
+ * Users can still paste their own OpenRouter, Gemini or OpenAI key (BYOK).
+ */
+export const OPENROUTER_DEFAULT_KEY: string = (
+  (import.meta.env.VITE_OPENROUTER_KEY as string | undefined) ?? ''
+).trim();
+
+/** Free OpenRouter models, tried in order until one answers with usable JSON. */
+const OPENROUTER_FREE_MODELS = [
+  'nvidia/nemotron-3.5-lightning:free',
+  'z-ai/glm-5.3:free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'liquid/lfm-3-1.7b:free',
+];
+
+const MAX_PDF_PAGES = 30;
+const MAX_CHARS = 12000;
+
+/** Extract plain text from a PDF entirely in the browser with pdf.js. */
+export async function extractPdfText(file: File, onProgress?: (ratio: number) => void): Promise<string> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const doc = await pdfjsLib.getDocument({ data }).promise;
+  const pages = Math.min(doc.numPages, MAX_PDF_PAGES);
+  const chunks: string[] = [];
+
+  for (let i = 1; i <= pages; i++) {
+    const page = await doc.getPage(i);
+    const content = await page.getTextContent();
+    const text = content.items
+      .map((item) => ('str' in item ? item.str : ''))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) chunks.push(text);
+    onProgress?.(i / pages);
+  }
+
+  const full = chunks.join('\n\n').slice(0, MAX_CHARS);
+  if (!full.trim()) {
+    throw new Error('No selectable text found in this PDF. It may be a scanned image — paste the notes instead.');
+  }
+  return full;
+}
+
+/**
+ * Turn a webpage or YouTube link into study text, in the browser.
+ * r.jina.ai is a public reader that returns page text (and YouTube transcripts)
+ * as plain markdown with CORS enabled, so no server is needed here.
+ */
+export type LinkKind = 'webpage' | 'youtube';
+
+export function detectLinkKind(rawUrl: string): LinkKind | null {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (/(^|\.)youtube\.com$|(^|\.)youtu\.be$/i.test(u.hostname)) return 'youtube';
+    return 'webpage';
+  } catch {
+    return null;
+  }
+}
+
+function normalizeYouTubeUrl(rawUrl: string): string {
+  const u = new URL(rawUrl.trim());
+  const fromShort = u.hostname.includes('youtu.be') ? u.pathname.replace(/^\//, '').split('/')[0] : '';
+  const id = fromShort || u.searchParams.get('v') || u.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{6,})/)?.[1] || '';
+  return id ? `https://youtu.be/${id}` : u.toString();
+}
+
+function cleanReaderText(markdown: string): string {
+  let text = markdown;
+  const marker = text.indexOf('Markdown Content:');
+  if (marker !== -1) text = text.slice(marker + 'Markdown Content:'.length);
+  // Drop images and turn [label](url) into label.
+  text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  text = text.replace(/https?:\/\/\S+/g, ' ');
+  // Drop the very long YouTube footer of recommended videos.
+  const rec = text.indexOf('Transcript');
+  if (rec !== -1) {
+    // Keep the first transcript block; cut any "Show more" / recommended tail.
+    const tail = text.slice(rec);
+    const stop = tail.search(/\n\s*Show more\b/);
+    if (stop > 200) text = text.slice(0, rec) + tail.slice(0, stop);
+  }
+  return text
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export async function extractLinkText(rawUrl: string): Promise<{ text: string; kind: LinkKind; source: string }> {
+  const kind = detectLinkKind(rawUrl);
+  if (!kind) {
+    throw new Error('Enter a full webpage or YouTube link that starts with http:// or https://.');
+  }
+  const target = kind === 'youtube' ? normalizeYouTubeUrl(rawUrl) : rawUrl.trim();
+  let res: Response;
+  try {
+    res = await fetch(`https://r.jina.ai/${target}`, { headers: { Accept: 'text/plain' } });
+  } catch {
+    throw new Error('Could not reach the page reader. Check your connection, or paste the notes instead.');
+  }
+  if (!res.ok) {
+    throw new Error(`Could not read that link (${res.status}). Make sure the page is public, or paste the notes instead.`);
+  }
+  const raw = await res.text();
+  const text = cleanReaderText(raw).slice(0, MAX_CHARS);
+  if (text.length < 120) {
+    throw new Error(
+      kind === 'youtube'
+        ? 'No transcript found for that video. Make sure captions exist, or paste the notes instead.'
+        : 'That page had too little readable text. Try another link, or paste the notes instead.',
+    );
+  }
+  const title = raw.match(/^Title:\s*(.+)$/m)?.[1]?.trim() ?? '';
+  return { text, kind, source: title || target };
+}
+
+function buildPrompt(text: string): string {
+  return `You are a game designer creating questions for a study game called CramJam.
+
+From the study notes below, write exactly 8 quiz questions that test the most important concepts.
+
+Return ONLY valid JSON. No markdown, no commentary. Use this exact shape:
+[
+  {
+    "concept": "Short concept name",
+    "prompt": "A sentence with a ______ blank that asks for the answer, e.g. 'The monthly speed at which a startup spends cash is called ______.'",
+    "answer": "The real answer (short, max 60 characters)",
+    "explanation": "One or two sentences explaining why the answer is right.",
+    "botBluffs": ["plausible wrong answer 1", "plausible wrong answer 2", "plausible wrong answer 3"]
+  }
+]
+
+Rules:
+- Each "botBluffs" entry must be a believable but WRONG answer a student might invent.
+- Do not repeat concepts.
+- Use plain English and keep answers under 60 characters.
+
+STUDY NOTES:
+"""
+${text.slice(0, MAX_CHARS)}
+"""`;
+}
+
+function stripJsonFences(raw: string): string {
+  let s = raw.trim();
+  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const start = s.indexOf('[');
+  const end = s.lastIndexOf(']');
+  if (start !== -1 && end !== -1 && end > start) s = s.slice(start, end + 1);
+  return s.trim();
+}
+
+function normalizeDeck(rawText: string, title: string): Deck {
+  const parsed: unknown = JSON.parse(stripJsonFences(rawText));
+  if (!Array.isArray(parsed)) throw new Error('The AI response was not a list of questions.');
+
+  const questions: Question[] = [];
+  const seenConcepts = new Set<string>();
+
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const concept = typeof obj.concept === 'string' ? obj.concept.trim() : '';
+    const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
+    const answer = typeof obj.answer === 'string' ? obj.answer.trim() : '';
+    const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
+    const bluffsRaw = Array.isArray(obj.botBluffs) ? obj.botBluffs : [];
+    const bluffs = bluffsRaw
+      .filter((b): b is string => typeof b === 'string')
+      .map((b) => b.trim())
+      .filter((b) => b && b.toLowerCase() !== answer.toLowerCase());
+
+    if (!concept || !prompt || !answer) continue;
+    if (seenConcepts.has(concept.toLowerCase())) continue;
+    seenConcepts.add(concept.toLowerCase());
+
+    questions.push({
+      id: makeId(8),
+      concept: concept.slice(0, 60),
+      prompt: prompt.slice(0, 260),
+      answer: answer.slice(0, 80),
+      explanation: explanation.slice(0, 320) || `${concept} is ${answer}.`,
+      botBluffs: bluffs.slice(0, 4),
+    });
+  }
+
+  if (questions.length < 4) {
+    throw new Error('The AI returned too few usable questions. Try more detailed notes or another model.');
+  }
+
+  // Backfill missing bluffs from other answers so every question is playable.
+  const allAnswers = questions.map((q) => q.answer);
+  return {
+    id: `custom-${makeId(8)}`,
+    title: title.slice(0, 44) || 'My Custom Deck',
+    emoji: '📄',
+    description: `${questions.length} questions generated from your notes.`,
+    accent: 'cyan',
+    questions: questions.map((q, i) => {
+      const bluffs = [...q.botBluffs];
+      const others = allAnswers.filter((a) => a.toLowerCase() !== q.answer.toLowerCase());
+      while (bluffs.length < 3 && others.length) {
+        const candidate = others[(i + bluffs.length * 3) % others.length];
+        if (!bluffs.some((b) => b.toLowerCase() === candidate.toLowerCase()) && candidate.toLowerCase() !== q.answer.toLowerCase()) {
+          bluffs.push(candidate);
+        } else {
+          break;
+        }
+      }
+      return { ...q, botBluffs: bluffs.slice(0, 4) };
+    }),
+  };
+}
+
+async function callGemini(text: string, apiKey: string): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: buildPrompt(text) }] }],
+      generationConfig: { temperature: 0.9, responseMimeType: 'application/json' },
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Gemini request failed (${res.status}). ${detail.slice(0, 140)}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  };
+  const out = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+  if (!out) throw new Error('Gemini returned an empty response.');
+  return out;
+}
+
+async function callOpenRouterModel(text: string, apiKey: string, model: string): Promise<string> {
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://isgudtek.github.io/cramjam/',
+      'X-Title': 'CramJam',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.8,
+      max_tokens: 2600,
+      messages: [
+        { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+        { role: 'user', content: buildPrompt(text) },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`OpenRouter request failed (${res.status}). ${detail.slice(0, 140)}`);
+  }
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string | null; reasoning?: string | null } }[];
+  };
+  const msg = data.choices?.[0]?.message;
+  // Some free reasoning models put the answer in `reasoning` when content is empty.
+  const out = (msg?.content || msg?.reasoning || '').trim();
+  if (!out) throw new Error('OpenRouter returned an empty response.');
+  return out;
+}
+
+/** Try each free OpenRouter model in order; return the first usable deck raw text. */
+async function callOpenRouter(text: string, apiKey: string): Promise<string> {
+  let lastError: unknown = null;
+  for (const model of OPENROUTER_FREE_MODELS) {
+    try {
+      const raw = await callOpenRouterModel(text, apiKey, model);
+      // Reject answers that are not a usable question list before trying the next model.
+      normalizeDeck(raw, 'probe');
+      return raw;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All free OpenRouter models are busy. Try again, or add your own key.');
+}
+
+async function callOpenAI(text: string, apiKey: string): Promise<string> {
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: 'gpt-4o-mini',
+      temperature: 0.9,
+      messages: [
+        { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+        { role: 'user', content: buildPrompt(text) },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`OpenAI request failed (${res.status}). ${detail.slice(0, 140)}`);
+  }
+  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  const out = data.choices?.[0]?.message?.content ?? '';
+  if (!out) throw new Error('OpenAI returned an empty response.');
+  return out;
+}
+
+/** Generate a deck from notes. OpenRouter falls back to the built-in free model key. */
+export async function generateDeckWithAI(
+  text: string,
+  apiKey: string,
+  provider: LlmProvider,
+  title: string,
+): Promise<Deck> {
+  let raw: string;
+  if (provider === 'openrouter') {
+    const effectiveKey = apiKey.trim() || OPENROUTER_DEFAULT_KEY;
+    if (!effectiveKey) {
+      throw new Error('No OpenRouter key is configured. Paste your own key, or switch to offline mode.');
+    }
+    raw = await callOpenRouter(text, effectiveKey);
+  } else if (provider === 'gemini') {
+    raw = await callGemini(text, apiKey);
+  } else {
+    raw = await callOpenAI(text, apiKey);
+  }
+  const deck = normalizeDeck(raw, title);
+  deck.emoji = provider === 'openrouter' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
+  deck.accent = provider === 'gemini' ? 'amber' : 'cyan';
+  return deck;
+}
+
+/**
+ * Offline fallback: turn definition-style sentences into cloze questions.
+ * Works with zero API keys so a judge can still upload notes and play.
+ */
+export function generateDeckOffline(text: string, title: string): Deck {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const sentences = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 24 && s.length < 300);
+
+  interface Draft {
+    concept: string;
+    definition: string;
+    sentence: string;
+  }
+  const drafts: Draft[] = [];
+
+  for (const sentence of sentences) {
+    // "Term is/are/means/refers to definition..."
+    const m1 = sentence.match(
+      /^(.{3,48}?)\s+(?:is|are)\s+(?:called\s+|known\s+as\s+|defined\s+as\s+)?(.{18,200})$/i,
+    );
+    if (m1) {
+      const concept = m1[1].replace(/^(the|a|an)\s+/i, '').trim();
+      if (concept.split(' ').length <= 6 && concept.length >= 3) {
+        drafts.push({ concept, definition: m1[2].replace(/\.$/, '').trim(), sentence });
+        continue;
+      }
+    }
+    // "Term: definition" or "Term — definition"
+    const m2 = sentence.match(/^([A-Z][\w\s-]{2,40}?)\s*[:—-]\s+(.{18,200})$/);
+    if (m2) {
+      drafts.push({ concept: m2[1].trim(), definition: m2[2].replace(/\.$/, '').trim(), sentence });
+    }
+  }
+
+  // Keep the shortest, cleanest definition per concept.
+  const byConcept = new Map<string, Draft>();
+  for (const d of drafts) {
+    const key = d.concept.toLowerCase();
+    const prev = byConcept.get(key);
+    if (!prev || d.definition.length < prev.definition.length) byConcept.set(key, d);
+  }
+
+  const picked = [...byConcept.values()].filter((d) => d.definition.length >= 12).slice(0, 8);
+  if (picked.length < 4) {
+    throw new Error(
+      'Could not find enough definition-style sentences. Add a Gemini or OpenAI key for AI generation, or paste notes with sentences like “Term is the definition…”.',
+    );
+  }
+
+  const shortDefs = picked.map((d) => {
+    const words = d.definition.split(' ');
+    const short = words.slice(0, 10).join(' ').replace(/[,;:]$/, '');
+    return short.length > 66 ? `${short.slice(0, 63).trim()}…` : short;
+  });
+
+  const questions: Question[] = picked.map((d, i) => {
+    const bluffs: string[] = [];
+    for (let step = 1; step < shortDefs.length && bluffs.length < 3; step++) {
+      const cand = shortDefs[(i + step) % shortDefs.length];
+      if (cand.toLowerCase() !== shortDefs[i].toLowerCase() && !bluffs.includes(cand)) bluffs.push(cand);
+    }
+    while (bluffs.length < 3) bluffs.push(['A statistical confidence interval', 'An unrelated historical event', 'A random sampling bias'][bluffs.length]);
+
+    return {
+      id: makeId(8),
+      concept: d.concept.slice(0, 60),
+      prompt: `Finish the definition: “${d.concept} is ______.”`,
+      answer: shortDefs[i],
+      explanation: d.sentence,
+      botBluffs: bluffs,
+    };
+  });
+
+  return {
+    id: `custom-${makeId(8)}`,
+    title: title.slice(0, 44) || 'Notes Deck',
+    emoji: '📝',
+    description: `${questions.length} questions built offline from your notes.`,
+    accent: 'amber',
+    questions,
+  };
+}

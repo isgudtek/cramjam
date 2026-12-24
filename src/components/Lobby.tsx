@@ -1,0 +1,288 @@
+import { useState } from 'react';
+import {
+  Bot,
+  Check,
+  Copy,
+  Crown,
+  Link2,
+  Loader2,
+  Play,
+  Plus,
+  Sparkles,
+  Swords,
+  Users,
+} from 'lucide-react';
+import type { Deck, GameMode, Snapshot } from '../types';
+import { ACCENT_CLASSES } from '../data/presetDecks';
+import { sound } from '../utils/sound';
+
+interface LobbyProps {
+  snapshot: Snapshot;
+  selfId: string;
+  isHost: boolean;
+  decks: Deck[];
+  selectedDeckId: string;
+  onSelectDeck: (id: string) => void;
+  mode: GameMode;
+  onSelectMode: (m: GameMode) => void;
+  onStart: () => void;
+  onAddBot: () => void;
+  onOpenCreator: () => void;
+}
+
+export function Lobby({
+  snapshot,
+  selfId,
+  isHost,
+  decks,
+  selectedDeckId,
+  onSelectDeck,
+  mode,
+  onSelectMode,
+  onStart,
+  onAddBot,
+  onOpenCreator,
+}: LobbyProps) {
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const { roomCode, solo, players } = snapshot;
+  const botCount = players.filter((p) => p.isBot).length;
+  const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
+
+  const copy = async (kind: 'code' | 'link') => {
+    const value = kind === 'code' ? roomCode : `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      /* clipboard may be blocked — the code is visible anyway */
+    }
+    setCopied(kind);
+    sound.pop();
+    window.setTimeout(() => setCopied(null), 1600);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 pb-20 pt-8">
+      {/* Room code */}
+      {!solo ? (
+        <section className="card flex flex-col items-center gap-6 p-7 text-center sm:flex-row sm:text-left sm:p-8">
+          <div className="flex-1">
+            <span className="pill">
+              <Users size={12} className="text-accent" /> Study arena open
+            </span>
+            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Invite your cram crew</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">
+              Share the code or the link. Friends join instantly with no account.
+            </p>
+          </div>
+          <div className="flex flex-col items-center gap-3">
+            <div className="flex gap-2">
+              {roomCode.split('').map((letter, i) => (
+                <span
+                  key={i}
+                  className="grid h-14 w-12 place-items-center rounded-2xl bg-black/[0.04] text-2xl font-semibold text-ink"
+                >
+                  {letter}
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => void copy('code')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
+                {copied === 'code' ? <Check size={13} className="text-positive" /> : <Copy size={13} />}
+                {copied === 'code' ? 'Copied' : 'Copy code'}
+              </button>
+              {!solo && (
+                <button type="button" onClick={() => void copy('link')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
+                  {copied === 'link' ? <Check size={13} className="text-positive" /> : <Link2 size={13} />}
+                  {copied === 'link' ? 'Copied' : 'Copy invite link'}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="card flex flex-col items-center gap-3 p-6 text-center sm:flex-row sm:justify-between sm:p-8 sm:text-left">
+          <div>
+            <span className="pill">
+              <Bot size={12} className="text-accent" /> Solo demo mode
+            </span>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink">
+              Ready when you are, {players.find((p) => p.id === selfId)?.name ?? 'player'}.
+            </h2>
+          </div>
+          <p className="max-w-xs text-[13px] leading-relaxed text-muted">
+            You are playing against AI study bots. Change deck or mode below, then start.
+          </p>
+        </section>
+      )}
+
+      {/* Players */}
+      <section className="mt-10">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-[15px] font-semibold text-ink">
+            Players <span className="font-normal text-faint">({players.length})</span>
+          </h3>
+          {isHost && botCount < 5 && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.pop();
+                onAddBot();
+              }}
+              className="btn-secondary px-3.5 py-1.5 text-[13px]"
+            >
+              <Plus size={13} /> Add bot
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {players.map((p) => (
+            <div
+              key={p.id}
+              className={`flex animate-pop-in items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-card ${
+                p.id === selfId ? 'ring-2 ring-accent/60' : ''
+              }`}
+            >
+              <span className="text-2xl">{p.avatar}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold text-ink">
+                  {p.name} {p.id === selfId && <span className="text-xs font-normal text-faint">(you)</span>}
+                </p>
+                <p className="flex items-center gap-1 text-[11px] font-medium text-faint">
+                  {p.isHost && (
+                    <>
+                      <Crown size={11} className="text-[#b25000]" /> Host
+                    </>
+                  )}
+                  {p.isBot && (
+                    <>
+                      <Bot size={11} className="text-accent" /> Bot
+                    </>
+                  )}
+                  {!p.isHost && !p.isBot && 'Player'}
+                </p>
+              </div>
+            </div>
+          ))}
+          {players.length < 2 && (
+            <div className="flex items-center gap-2.5 rounded-2xl border-[0.5px] border-dashed border-black/20 px-4 py-3 text-[13px] text-muted">
+              <Loader2 size={15} className="animate-spin" /> Waiting for friends…
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Host setup controls */}
+      {isHost ? (
+        <>
+          {/* Mode */}
+          <section className="mt-10">
+            <h3 className="mb-3 text-[15px] font-semibold text-ink">Game mode</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.pop();
+                  onSelectMode('BLUFF');
+                }}
+                className={`p-5 text-left ${mode === 'BLUFF' ? 'rounded-[20px] bg-white shadow-card ring-2 ring-accent' : 'tile'}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[17px] font-semibold text-ink">🎭 Bluff &amp; Deduce</span>
+                  {mode === 'BLUFF' && <Check size={18} className="text-accent" />}
+                </div>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  Write a fake answer. Fool the room for +500. Find the truth for +1000.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.pop();
+                  onSelectMode('BOSS_RAID');
+                }}
+                className={`p-5 text-left ${mode === 'BOSS_RAID' ? 'rounded-[20px] bg-white shadow-card ring-2 ring-accent' : 'tile'}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-[17px] font-semibold text-ink">
+                    <Swords size={17} className="text-accent" /> Boss Raid
+                  </span>
+                  {mode === 'BOSS_RAID' && <Check size={18} className="text-accent" />}
+                </div>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  Speed trivia vs the Exam Boss. Answer fast, stack streaks, deal critical damage.
+                </p>
+              </button>
+            </div>
+          </section>
+
+          {/* Decks */}
+          <section className="mt-10">
+            <h3 className="mb-3 text-[15px] font-semibold text-ink">Pick a study deck</h3>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {decks.map((deck) => {
+                const accent = ACCENT_CLASSES[deck.accent];
+                const active = deck.id === selectedDeckId;
+                return (
+                  <button
+                    key={deck.id}
+                    type="button"
+                    onClick={() => {
+                      sound.pop();
+                      onSelectDeck(deck.id);
+                    }}
+                    className={`relative p-5 text-left ${active ? 'rounded-[20px] bg-white shadow-card ring-2 ring-accent' : 'tile'}`}
+                  >
+                    {active && (
+                      <span className="absolute right-4 top-4 grid h-6 w-6 place-items-center rounded-full bg-accent text-white">
+                        <Check size={14} strokeWidth={3} />
+                      </span>
+                    )}
+                    <span className="text-3xl">{deck.emoji}</span>
+                    <p className="mt-3 pr-7 text-[16px] font-semibold leading-snug text-ink">{deck.title}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted">{deck.description}</p>
+                    <p className={`mt-3 text-xs font-medium ${accent.text}`}>{deck.questions.length} questions</p>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  sound.pop();
+                  onOpenCreator();
+                }}
+                className="flex min-h-[164px] flex-col items-center justify-center gap-2 rounded-[20px] border-[0.5px] border-dashed border-black/20 p-5 text-center transition-all duration-200 active:scale-[0.98] hover:border-accent/50 hover:bg-accent/[0.04]"
+              >
+                <Sparkles size={22} className="text-accent" />
+                <span className="text-[14px] font-semibold text-accent">Create from notes / PDF</span>
+                <span className="text-xs text-faint">AI-assisted, optional key</span>
+              </button>
+            </div>
+          </section>
+
+          <div className="mt-12 flex flex-col items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                sound.streak(2);
+                onStart();
+              }}
+              disabled={!selectedDeck || selectedDeck.questions.length === 0}
+              className="btn-primary w-full max-w-sm py-4 text-[17px]"
+            >
+              <Play size={18} fill="currentColor" /> Start Match
+            </button>
+            <p className="text-[13px] text-faint">
+              {mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'} · {selectedDeck?.title ?? 'No deck'}
+            </p>
+          </div>
+        </>
+      ) : (
+        <section className="card mt-10 flex flex-col items-center gap-2 p-8 text-center">
+          <Loader2 size={22} className="animate-spin text-accent" />
+          <p className="text-[17px] font-semibold text-ink">Waiting for the host to start…</p>
+          <p className="text-[14px] text-muted">The host is choosing a deck and game mode. You are in the room.</p>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,408 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   CramJam theme — Apple Liquid Glass
+   Token layer adapted from the liquid-glass-skill (xenitV1/liquid-glass-skill).
+   Rules: glass lives on chrome only (top bar, sheet), content cards are opaque
+   white on a grouped grey ground, one brand tint, hairlines instead of borders.
+   ========================================================================== */
+
+:root {
+  /* ground and surfaces */
+  --ground: #f2f2f7;
+  --ground-2: #e9e9ef;
+  --surface: #ffffff;
+  --surface-2: #f6f6f8;
+
+  /* labels */
+  --label: #1d1d1f;
+  --label-2: #6e6e73;
+  --label-3: #8e8e93;
+  --label-4: #b0b0b6;
+
+  /* hairlines and fills */
+  --separator: rgba(60, 60, 67, 0.13);
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-2: rgba(120, 120, 128, 0.08);
+
+  /* tint */
+  --tint: #0071e3;
+  --tint-hover: #0062c4;
+  --tint-soft: rgba(0, 113, 227, 0.12);
+  --on-tint: #ffffff;
+
+  /* system colours (meaning only) */
+  --sys-red: #d70015;
+  --sys-orange: #b25000;
+  --sys-yellow: #ffcc00;
+  --sys-green: #248a3d;
+  --sys-blue: #0071e3;
+
+  /* Liquid Glass, regular variant */
+  --glass: rgba(252, 252, 254, 0.72);
+  --glass-thick: rgba(252, 252, 254, 0.94);
+  --glass-rim: rgba(255, 255, 255, 0.85);
+  --glass-rim-2: rgba(255, 255, 255, 0.35);
+  --glass-edge: rgba(0, 0, 0, 0.06);
+  --glass-shadow: 0 8px 26px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --glass-blur: saturate(180%) blur(28px);
+  --glass-sheen: 0.3;
+  --rim-1: rgba(255, 255, 255, 0.9);
+  --rim-2: rgba(255, 255, 255, 0.16);
+  --rim-3: rgba(255, 255, 255, 0.55);
+  --glass-refract: rgba(252, 252, 254, 0.42);
+
+  /* content elevation */
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.045);
+  --card-shadow-h: 0 2px 4px rgba(0, 0, 0, 0.06), 0 14px 34px rgba(0, 0, 0, 0.085);
+
+  /* radii */
+  --r-panel: 22px;
+  --r-card: 18px;
+  --r-row: 12px;
+  --r-ctrl: 10px;
+  --r-pill: 999px;
+
+  /* type */
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 120ms;
+  --dur-normal: 200ms;
+  --dur-slow: 320ms;
+
+  --toolbar-h: 56px;
+}
+
+@layer base {
+  html {
+    background-color: var(--ground);
+    color: var(--label);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--ground);
+    color: var(--label);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.45;
+    letter-spacing: -0.012em;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Ambient ground: glass needs something behind it to refract. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(900px 620px at 12% -8%, rgba(0, 113, 227, 0.1), transparent 60%),
+      radial-gradient(760px 560px at 92% 4%, rgba(97, 85, 245, 0.09), transparent 62%),
+      linear-gradient(180deg, var(--ground) 0%, var(--ground-2) 100%);
+  }
+
+  ::selection {
+    background: rgba(0, 113, 227, 0.2);
+  }
+
+  textarea,
+  input {
+    outline: none;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2.5px solid var(--tint);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ============================================================================
+   Liquid Glass — functional layer only. Never on a content card.
+   ========================================================================== */
+
+.glass {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-rim-2),
+    var(--glass-shadow);
+}
+
+/* Opaque fallback when the browser has no backdrop-filter at all. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: var(--glass-thick);
+  }
+}
+
+/* Specular sheen. */
+.glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, var(--glass-sheen)) 0%,
+    rgba(255, 255, 255, calc(var(--glass-sheen) * 0.2)) 34%,
+    transparent 62%
+  );
+}
+
+/* Rim: uneven gradient edge, brightest upper-left. */
+.glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(135deg, var(--rim-1) 0%, var(--rim-2) 45%, var(--rim-3) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* Tint while refraction.js bends the backdrop (Chromium). */
+.glass.is-refracting {
+  background-color: var(--glass-refract);
+}
+/* Text-heavy glass keeps the full tint while bending so labels stay legible. */
+.glass.glass-text.is-refracting {
+  background-color: var(--glass);
+}
+
+/* Mirror mode (Safari / Firefox) layers created by refraction.js. */
+.lg-refract-mirror,
+.lg-refract-tint {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.lg-refract-bend {
+  position: absolute;
+  inset: 0;
+}
+.lg-refract-tint {
+  background-color: var(--glass);
+}
+
+/* Content dissolves as it passes beneath the top bar. */
+.scroll-edge {
+  position: sticky;
+  top: var(--toolbar-h);
+  z-index: 55;
+  height: 24px;
+  margin-bottom: -24px;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  mask-image: linear-gradient(to bottom, #000, transparent);
+}
+
+/* One uniform bar, hairline bottom edge. */
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  height: var(--toolbar-h);
+  border-bottom: 0.5px solid var(--glass-edge);
+  border-radius: 0;
+}
+
+@layer components {
+  /* ---- Content layer: opaque, shadows, no glass ---- */
+  .card {
+    @apply rounded-[22px] bg-white;
+    box-shadow: var(--card-shadow);
+  }
+
+  /* Unselected content tile: white, hairline ring, lifts on hover. */
+  .tile {
+    @apply rounded-[20px] bg-white transition-all duration-200;
+    box-shadow: 0 0 0 0.5px var(--separator);
+  }
+  .tile:hover {
+    box-shadow: var(--card-shadow-h);
+  }
+
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium;
+    background: var(--fill);
+    color: var(--label-2);
+  }
+
+  .label {
+    @apply text-[12px] font-semibold;
+    color: var(--label-2);
+    letter-spacing: 0;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
+    background: var(--tint-soft);
+    color: var(--tint);
+  }
+
+  /* ---- Controls: press states are required ---- */
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-full px-5 py-3 text-[15px] font-semibold transition-all duration-200 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
+    transition-timing-function: var(--ease-out);
+  }
+
+  .btn-primary {
+    @apply btn text-white;
+    background: var(--tint);
+    min-height: 44px;
+  }
+  .btn-primary:hover {
+    background: var(--tint-hover);
+  }
+
+  .btn-secondary {
+    @apply btn text-ink;
+    background: var(--fill);
+    min-height: 44px;
+  }
+  .btn-secondary:hover {
+    background: rgba(120, 120, 128, 0.18);
+  }
+
+  .btn-quiet {
+    @apply inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium text-muted transition-colors duration-200 active:scale-[0.97] hover:bg-black/[0.05] hover:text-ink;
+  }
+
+  /* Circular icon action with a press state. */
+  .icon-btn {
+    @apply grid h-11 w-11 place-items-center rounded-full transition-all duration-200 active:scale-[0.92] sm:h-9 sm:w-9;
+    background: none;
+    color: var(--label-2);
+    transition-timing-function: var(--ease-out);
+  }
+  .icon-btn:hover {
+    background: var(--fill);
+    color: var(--label);
+  }
+
+  /* Segmented control: filled track, raised opaque thumb. */
+  .segmented {
+    display: flex;
+    padding: 2px;
+    border-radius: var(--r-ctrl);
+    background: var(--fill);
+  }
+  .segmented button {
+    min-height: 32px;
+    padding: 5px 14px;
+    border: 0;
+    border-radius: calc(var(--r-ctrl) - 2px);
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--label-2);
+    cursor: pointer;
+    transition:
+      color var(--dur-normal) var(--ease-out),
+      background var(--dur-normal) var(--ease-spring);
+  }
+  .segmented button:active {
+    transform: scale(0.96);
+  }
+  .segmented button[aria-selected='true'] {
+    background: var(--surface);
+    color: var(--label);
+    font-weight: 600;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 1px 1px rgba(0, 0, 0, 0.05);
+  }
+
+  .field {
+    @apply w-full rounded-xl px-4 py-3 text-[15px] text-ink transition-shadow duration-200;
+    background: var(--fill-2);
+    box-shadow: inset 0 0 0 0.5px var(--separator);
+  }
+  .field::placeholder {
+    color: var(--label-3);
+  }
+  .field:focus {
+    background: var(--surface);
+    box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.22), inset 0 0 0 1px var(--tint);
+  }
+
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-black/10;
+  }
+}
+
+/* ============================================================================
+   Accessibility fallbacks — part of the language, not an extra
+   ========================================================================== */
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--glass-thick);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass::after,
+  .glass::before {
+    display: none;
+  }
+  .scroll-edge {
+    display: none;
+  }
+  .glass.is-refracting {
+    background: var(--glass-thick);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
