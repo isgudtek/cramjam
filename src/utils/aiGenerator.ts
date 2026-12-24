@@ -25,11 +25,11 @@ export const OPENROUTER_DEFAULT_KEY: string = (
 
 /** Free OpenRouter models, tried in order until one answers with usable JSON. */
 const OPENROUTER_FREE_MODELS = [
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-lightning:free',
-  'z-ai/glm-5.3:free',
-  'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
-  'liquid/lfm-3-1.7b:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
 ];
 
 const MAX_PDF_PAGES = 30;
@@ -61,6 +61,23 @@ export async function extractPdfText(file: File, onProgress?: (ratio: number) =>
   return full;
 }
 
+/** Extract plain text from a .docx file in the browser (mammoth is loaded on demand). */
+export async function extractDocxText(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer();
+  let text = '';
+  try {
+    const mammoth = (await import('mammoth')).default;
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    text = (result.value ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_CHARS);
+  } catch {
+    throw new Error('Could not read that Word file. Save it as PDF or TXT, then try again.');
+  }
+  if (text.length < 40) {
+    throw new Error('No readable text found in this document. Save it as PDF or TXT, then try again.');
+  }
+  return text;
+}
+
 /**
  * Turn a webpage or YouTube link into study text, in the browser.
  * r.jina.ai is a public reader that returns page text (and YouTube transcripts)
@@ -79,11 +96,64 @@ export function detectLinkKind(rawUrl: string): LinkKind | null {
   }
 }
 
-function normalizeYouTubeUrl(rawUrl: string): string {
-  const u = new URL(rawUrl.trim());
-  const fromShort = u.hostname.includes('youtu.be') ? u.pathname.replace(/^\//, '').split('/')[0] : '';
-  const id = fromShort || u.searchParams.get('v') || u.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{6,})/)?.[1] || '';
-  return id ? `https://youtu.be/${id}` : u.toString();
+/** Pull the 11-char video ID from any YouTube URL shape (watch, youtu.be, shorts, embed, live). */
+export function extractYouTubeId(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.trim());
+    const fromShort = u.hostname.includes('youtu.be') ? u.pathname.replace(/^\//, '').split('/')[0] : '';
+    return (
+      fromShort ||
+      u.searchParams.get('v') ||
+      u.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{6,})/)?.[1] ||
+      ''
+    ).slice(0, 16);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Fetch the spoken script (captions) of a YouTube video as plain text.
+ * Uses a free, keyless transcript API with CORS enabled, so it runs in the browser.
+ */
+export async function extractYouTubeTranscript(
+  rawUrl: string,
+): Promise<{ text: string; source: string }> {
+  const id = extractYouTubeId(rawUrl);
+  if (!id) {
+    throw new Error('That does not look like a YouTube link. Paste a full video link.');
+  }
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(
+      `https://api.freetranscriptapi.com/v1/transcript?video_url=${encodeURIComponent(id)}&lang=en`,
+      { headers: { Accept: 'application/json' } },
+      25000,
+    );
+  } catch {
+    throw new Error('Could not reach the transcript service. Check your connection, or paste the notes instead.');
+  }
+  if (res.status === 429) {
+    throw new Error('The free transcript service is busy right now. Wait a minute and try again, or paste the notes instead.');
+  }
+  if (!res.ok) {
+    throw new Error(`Could not read that video (${res.status}). Make sure it is public and has captions.`);
+  }
+  const data = (await res.json().catch(() => null)) as
+    | { title?: string; transcript?: { text?: string }[] }
+    | null;
+  const segments = Array.isArray(data?.transcript) ? data!.transcript : [];
+  const text = segments
+    .map((s) => (typeof s?.text === 'string' ? s.text : ''))
+    .join(' ')
+    .replace(/\[?[♪♫]\]?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CHARS);
+  if (text.length < 120) {
+    throw new Error('No captions found for that video. Make sure captions are on, or paste the notes instead.');
+  }
+  return { text, source: (data?.title ?? '').trim() || `YouTube video ${id}` };
 }
 
 function cleanReaderText(markdown: string): string {
@@ -112,10 +182,14 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
   if (!kind) {
     throw new Error('Enter a full webpage or YouTube link that starts with http:// or https://.');
   }
-  const target = kind === 'youtube' ? normalizeYouTubeUrl(rawUrl) : rawUrl.trim();
+  if (kind === 'youtube') {
+    const yt = await extractYouTubeTranscript(rawUrl);
+    return { text: yt.text, kind, source: yt.source };
+  }
+  const target = rawUrl.trim();
   let res: Response;
   try {
-    res = await fetch(`https://r.jina.ai/${target}`, { headers: { Accept: 'text/plain' } });
+    res = await fetchWithTimeout(`https://r.jina.ai/${target}`, { headers: { Accept: 'text/plain' } }, 30000);
   } catch {
     throw new Error('Could not reach the page reader. Check your connection, or paste the notes instead.');
   }
@@ -125,20 +199,27 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
   const raw = await res.text();
   const text = cleanReaderText(raw).slice(0, MAX_CHARS);
   if (text.length < 120) {
-    throw new Error(
-      kind === 'youtube'
-        ? 'No transcript found for that video. Make sure captions exist, or paste the notes instead.'
-        : 'That page had too little readable text. Try another link, or paste the notes instead.',
-    );
+    throw new Error('That page had too little readable text. Try another link, or paste the notes instead.');
   }
   const title = raw.match(/^Title:\s*(.+)$/m)?.[1]?.trim() ?? '';
   return { text, kind, source: title || target };
 }
 
+/** Fetch with a hard time limit so a slow or stuck service cannot hang the UI. */
+async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function buildPrompt(text: string): string {
   return `You are a game designer creating questions for a study game called CramJam.
 
-From the study notes below, write exactly 8 quiz questions that test the most important concepts.
+From the study notes below, write exactly 6 quiz questions that test the most important concepts.
 
 Return ONLY valid JSON. No markdown, no commentary. Use this exact shape:
 [
@@ -233,16 +314,24 @@ function normalizeDeck(rawText: string, title: string): Deck {
   };
 }
 
+const MODEL_TIMEOUT_MS = 24000;
+const FREE_BUDGET_MS = 50000;
+const BYOK_TIMEOUT_MS = 45000;
+
 async function callGemini(text: string, apiKey: string): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: buildPrompt(text) }] }],
-      generationConfig: { temperature: 0.9, responseMimeType: 'application/json' },
-    }),
-  });
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: buildPrompt(text) }] }],
+        generationConfig: { temperature: 0.9, responseMimeType: 'application/json' },
+      }),
+    },
+    BYOK_TIMEOUT_MS,
+  );
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`Gemini request failed (${res.status}). ${detail.slice(0, 140)}`);
@@ -255,25 +344,35 @@ async function callGemini(text: string, apiKey: string): Promise<string> {
   return out;
 }
 
-async function callOpenRouterModel(text: string, apiKey: string, model: string): Promise<string> {
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://isgudtek.github.io/cramjam/',
-      'X-Title': 'CramJam',
+async function callOpenRouterModel(
+  text: string,
+  apiKey: string,
+  model: string,
+  timeoutMs: number,
+): Promise<string> {
+  const res = await fetchWithTimeout(
+    'https://openrouter.ai/api/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://isgudtek.github.io/cramjam/',
+        'X-Title': 'CramJam',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.8,
+        // Free models are reasoning models: they need room for thinking plus the JSON answer.
+        max_tokens: 6000,
+        messages: [
+          { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+          { role: 'user', content: buildPrompt(text) },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model,
-      temperature: 0.8,
-      max_tokens: 2600,
-      messages: [
-        { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
-        { role: 'user', content: buildPrompt(text) },
-      ],
-    }),
-  });
+    timeoutMs,
+  );
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`OpenRouter request failed (${res.status}). ${detail.slice(0, 140)}`);
@@ -288,12 +387,24 @@ async function callOpenRouterModel(text: string, apiKey: string, model: string):
   return out;
 }
 
-/** Try each free OpenRouter model in order; return the first usable deck raw text. */
-async function callOpenRouter(text: string, apiKey: string): Promise<string> {
+/**
+ * Try each free OpenRouter model in order; return the first usable deck raw text.
+ * Each model has a time limit, and the whole loop has a budget, so the UI never hangs.
+ */
+async function callOpenRouter(
+  text: string,
+  apiKey: string,
+  onStatus?: (message: string) => void,
+): Promise<string> {
   let lastError: unknown = null;
-  for (const model of OPENROUTER_FREE_MODELS) {
+  const deadline = Date.now() + FREE_BUDGET_MS;
+  for (let i = 0; i < OPENROUTER_FREE_MODELS.length; i++) {
+    const left = deadline - Date.now();
+    if (left < 4000) break;
+    const model = OPENROUTER_FREE_MODELS[i];
+    onStatus?.(`Trying free model ${i + 1} of ${OPENROUTER_FREE_MODELS.length}…`);
     try {
-      const raw = await callOpenRouterModel(text, apiKey, model);
+      const raw = await callOpenRouterModel(text, apiKey, model, Math.min(MODEL_TIMEOUT_MS, left));
       // Reject answers that are not a usable question list before trying the next model.
       normalizeDeck(raw, 'probe');
       return raw;
@@ -307,21 +418,25 @@ async function callOpenRouter(text: string, apiKey: string): Promise<string> {
 }
 
 async function callOpenAI(text: string, apiKey: string): Promise<string> {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+  const res = await fetchWithTimeout(
+    'https://api.openai.com/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        temperature: 0.9,
+        messages: [
+          { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+          { role: 'user', content: buildPrompt(text) },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      temperature: 0.9,
-      messages: [
-        { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
-        { role: 'user', content: buildPrompt(text) },
-      ],
-    }),
-  });
+    BYOK_TIMEOUT_MS,
+  );
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`OpenAI request failed (${res.status}). ${detail.slice(0, 140)}`);
@@ -338,6 +453,7 @@ export async function generateDeckWithAI(
   apiKey: string,
   provider: LlmProvider,
   title: string,
+  onStatus?: (message: string) => void,
 ): Promise<Deck> {
   let raw: string;
   if (provider === 'openrouter') {
@@ -345,7 +461,7 @@ export async function generateDeckWithAI(
     if (!effectiveKey) {
       throw new Error('No OpenRouter key is configured. Paste your own key, or switch to offline mode.');
     }
-    raw = await callOpenRouter(text, effectiveKey);
+    raw = await callOpenRouter(text, effectiveKey, onStatus);
   } else if (provider === 'gemini') {
     raw = await callGemini(text, apiKey);
   } else {
@@ -355,6 +471,72 @@ export async function generateDeckWithAI(
   deck.emoji = provider === 'openrouter' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
   deck.accent = provider === 'gemini' ? 'amber' : 'cyan';
   return deck;
+}
+
+/**
+ * Last-resort offline builder: blank out the key word of ordinary sentences.
+ * Used when the notes have no clear "Term is definition" sentences.
+ */
+function buildClozeDeck(sentences: string[], title: string): Deck {
+  const STOP = new Set([
+    'about', 'after', 'again', 'against', 'also', 'because', 'been', 'before', 'being', 'between', 'both',
+    'could', 'does', 'doing', 'down', 'during', 'each', 'from', 'have', 'having', 'here', 'into', 'just',
+    'more', 'most', 'other', 'over', 'same', 'should', 'some', 'such', 'than', 'that', 'their', 'them',
+    'then', 'there', 'these', 'they', 'this', 'those', 'through', 'under', 'very', 'were', 'what', 'when',
+    'where', 'which', 'while', 'will', 'with', 'would', 'your', 'which', 'there', 'really', 'thing',
+    'things', 'right', 'well', 'much', 'many', 'make', 'makes', 'made', 'like', 'need', 'needs', 'want',
+    'know', 'think', 'going', 'gonna', 'yeah', 'okay', 'actually', 'basically', 'something', 'someone',
+  ]);
+
+  const drafts: { sentence: string; word: string }[] = [];
+  const seenWords = new Set<string>();
+  for (const sentence of sentences) {
+    const words = sentence.match(/[A-Za-z][A-Za-z-]{4,}/g) ?? [];
+    let best = '';
+    for (const w of words) {
+      const low = w.toLowerCase();
+      if (STOP.has(low) || seenWords.has(low)) continue;
+      if (w.length > best.length) best = w;
+    }
+    if (!best || best.length < 5) continue;
+    seenWords.add(best.toLowerCase());
+    drafts.push({ sentence, word: best });
+    if (drafts.length >= 8) break;
+  }
+
+  if (drafts.length < 4) {
+    throw new Error(
+      'Could not find enough usable sentences in that text. Paste longer notes, or add a Gemini or OpenAI key for better AI generation.',
+    );
+  }
+
+  const answers = drafts.map((d) => d.word);
+  const questions: Question[] = drafts.map((d, i) => {
+    const bluffs: string[] = [];
+    for (let step = 1; step < answers.length && bluffs.length < 3; step++) {
+      const cand = answers[(i + step) % answers.length];
+      if (cand.toLowerCase() !== d.word.toLowerCase() && !bluffs.includes(cand)) bluffs.push(cand);
+    }
+    while (bluffs.length < 3) bluffs.push(['energy', 'water', 'light'][bluffs.length]);
+    const blanked = d.sentence.replace(new RegExp(`\\b${d.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`), '______');
+    return {
+      id: makeId(8),
+      concept: d.word.slice(0, 60),
+      prompt: blanked.slice(0, 260),
+      answer: d.word.slice(0, 80),
+      explanation: d.sentence.slice(0, 320),
+      botBluffs: bluffs,
+    };
+  });
+
+  return {
+    id: `custom-${makeId(8)}`,
+    title: title.slice(0, 44) || 'Notes Deck',
+    emoji: '📝',
+    description: `${questions.length} questions built offline from your notes.`,
+    accent: 'amber',
+    questions,
+  };
 }
 
 /**
@@ -404,9 +586,8 @@ export function generateDeckOffline(text: string, title: string): Deck {
 
   const picked = [...byConcept.values()].filter((d) => d.definition.length >= 12).slice(0, 8);
   if (picked.length < 4) {
-    throw new Error(
-      'Could not find enough definition-style sentences. Add a Gemini or OpenAI key for AI generation, or paste notes with sentences like “Term is the definition…”.',
-    );
+    // No definition-style sentences (e.g. a transcript). Fall back to key-word cloze questions.
+    return buildClozeDeck(sentences, title);
   }
 
   const shortDefs = picked.map((d) => {

@@ -191,7 +191,10 @@ export function LandingHero({
             <span className="pill">Player</span>
           </div>
           <h2 className="mt-5 text-2xl font-semibold tracking-tight text-ink">Join With Code</h2>
-          <p className="mt-2 text-[15px] leading-relaxed text-muted">Enter the 4-letter room code your host shared.</p>
+          <p className="mt-2 text-[15px] leading-relaxed text-muted">
+            Enter the 4-letter room code your host shared. You can join any time while the host is in the lobby (no time
+            limit). The room locks when the host starts the match.
+          </p>
           <form
             className="mt-6"
             onSubmit={(e) => {

@@ -79,7 +79,9 @@ type ClientMessage =
   | { type: 'JOIN'; player: { id: string; name: string; avatar: string } }
   | { type: 'ACTION'; action: ClientAction };
 
-type ServerMessage = { type: 'SNAPSHOT'; snapshot: Snapshot };
+type ServerMessage =
+  | { type: 'SNAPSHOT'; snapshot: Snapshot }
+  | { type: 'REJECTED'; reason: string };
 
 export type MultiplayerRole = 'host' | 'client' | null;
 export type MultiplayerStatus = 'idle' | 'connecting' | 'connected' | 'error';
@@ -715,6 +717,19 @@ export function useMultiplayer(): MultiplayerApi {
       if (!msg || typeof msg !== 'object') return;
 
       if (msg.type === 'JOIN') {
+        // The join window is the lobby. Once the match starts, the room is locked.
+        if (h.phase !== 'LOBBY') {
+          try {
+            const rejected: ServerMessage = {
+              type: 'REJECTED',
+              reason: `Room ${h.roomCode} already started a match, so it is locked. Ask the host to open a new room after the match.`,
+            };
+            conn.send(rejected);
+          } catch {
+            /* connection already gone */
+          }
+          return;
+        }
         const rawId = typeof msg.player?.id === 'string' ? msg.player.id : makeId(10);
         // Avoid duplicate ids (e.g. a player reconnecting or replaying a tab).
         let id = rawId;
@@ -917,6 +932,10 @@ export function useMultiplayer(): MultiplayerApi {
 
       conn.on('data', (data) => {
         const msg = data as ServerMessage;
+        if (msg && msg.type === 'REJECTED') {
+          handleClientDisconnect(msg.reason || 'The host closed the room.');
+          return;
+        }
         if (msg && msg.type === 'SNAPSHOT' && msg.snapshot) {
           clockOffsetRef.current = Date.now() - msg.snapshot.serverNow;
           setSnapshot(msg.snapshot);

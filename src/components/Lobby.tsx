@@ -4,14 +4,17 @@ import {
   Check,
   Copy,
   Crown,
+  FileUp,
+  Globe,
   Link2,
   Loader2,
   Play,
   Plus,
-  Sparkles,
   Swords,
   Users,
+  Youtube,
 } from 'lucide-react';
+import type { CreatorSource } from './DeckCreatorModal';
 import type { Deck, GameMode, Snapshot } from '../types';
 import { ACCENT_CLASSES } from '../data/presetDecks';
 import { sound } from '../utils/sound';
@@ -27,7 +30,7 @@ interface LobbyProps {
   onSelectMode: (m: GameMode) => void;
   onStart: () => void;
   onAddBot: () => void;
-  onOpenCreator: () => void;
+  onOpenCreator: (source: CreatorSource) => void;
 }
 
 export function Lobby({
@@ -72,6 +75,10 @@ export function Lobby({
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Invite your cram crew</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-muted">
               Share the code or the link. Friends join instantly with no account.
+            </p>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted">
+              <span className="font-semibold text-ink">Join window:</span> friends can join any time while you stay on
+              this lobby screen. There is no time limit. When you press <span className="font-semibold text-ink">Start Match</span>, the room locks and no new players can join.
             </p>
           </div>
           <div className="flex flex-col items-center gap-3">
@@ -244,18 +251,27 @@ export function Lobby({
                   </button>
                 );
               })}
-              <button
-                type="button"
-                onClick={() => {
-                  sound.pop();
-                  onOpenCreator();
-                }}
-                className="flex min-h-[164px] flex-col items-center justify-center gap-2 rounded-[20px] border-[0.5px] border-dashed border-black/20 p-5 text-center transition-all duration-200 active:scale-[0.98] hover:border-accent/50 hover:bg-accent/[0.04]"
-              >
-                <Sparkles size={22} className="text-accent" />
-                <span className="text-[14px] font-semibold text-accent">Create from notes / PDF</span>
-                <span className="text-xs text-faint">AI-assisted, optional key</span>
-              </button>
+              {(
+                [
+                  { source: 'file', label: 'Create from PDF / DOC', hint: 'Upload a PDF or Word file', icon: FileUp },
+                  { source: 'web', label: 'Create from website', hint: 'Paste a webpage link', icon: Globe },
+                  { source: 'youtube', label: 'Create from YouTube video', hint: 'Use the video script', icon: Youtube },
+                ] as { source: CreatorSource; label: string; hint: string; icon: typeof FileUp }[]
+              ).map(({ source, label, hint, icon: Icon }) => (
+                <button
+                  key={source}
+                  type="button"
+                  onClick={() => {
+                    sound.pop();
+                    onOpenCreator(source);
+                  }}
+                  className="flex min-h-[164px] flex-col items-center justify-center gap-2 rounded-[20px] border-[0.5px] border-dashed border-black/20 p-5 text-center transition-all duration-200 active:scale-[0.98] hover:border-accent/50 hover:bg-accent/[0.04]"
+                >
+                  <Icon size={22} className="text-accent" />
+                  <span className="text-[14px] font-semibold text-accent">{label}</span>
+                  <span className="text-xs text-faint">{hint}</span>
+                </button>
+              ))}
             </div>
           </section>
 

@@ -7,7 +7,7 @@ import { pick, randomAvatar, randomName } from './utils/names';
 import { sound, useSoundMuted } from './utils/sound';
 import { refreshRefraction } from './utils/refraction';
 import { LandingHero } from './components/LandingHero';
-import { DeckCreatorModal } from './components/DeckCreatorModal';
+import { DeckCreatorModal, type CreatorSource } from './components/DeckCreatorModal';
 import { Lobby } from './components/Lobby';
 import { BluffGame } from './components/BluffGame';
 import { BossRaidGame } from './components/BossRaidGame';
@@ -61,6 +61,7 @@ export default function App() {
   const [selectedDeckId, setSelectedDeckId] = useState<string>(PRESET_DECKS[0].id);
   const [mode, setMode] = useState<GameMode>('BLUFF');
   const [creatorOpen, setCreatorOpen] = useState(false);
+  const [creatorSource, setCreatorSource] = useState<CreatorSource>('notes');
 
   const decks = useMemo(() => [...PRESET_DECKS, ...customDecks], [customDecks]);
   const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
@@ -149,7 +150,10 @@ export default function App() {
         onSelectMode={setMode}
         onStart={() => mp.startGame(selectedDeck, mode)}
         onAddBot={mp.addBot}
-        onOpenCreator={() => setCreatorOpen(true)}
+        onOpenCreator={(source) => {
+          setCreatorSource(source);
+          setCreatorOpen(true);
+        }}
       />
     );
   } else if (snap.phase === 'RECAP') {
@@ -255,7 +259,12 @@ export default function App() {
         </p>
       </footer>
 
-      <DeckCreatorModal open={creatorOpen} onClose={() => setCreatorOpen(false)} onCreated={handleDeckCreated} />
+      <DeckCreatorModal
+        open={creatorOpen}
+        source={creatorSource}
+        onClose={() => setCreatorOpen(false)}
+        onCreated={handleDeckCreated}
+      />
     </div>
   );
 }

@@ -1,18 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, FileText, Link2, Loader2, Sparkles, Upload, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  FileText,
+  FileUp,
+  Globe,
+  Loader2,
+  Sparkles,
+  Upload,
+  X,
+  Youtube,
+} from 'lucide-react';
 import type { Deck } from '../types';
 import {
   STORAGE_KEYS,
+  extractDocxText,
   extractLinkText,
   extractPdfText,
+  extractYouTubeTranscript,
   generateDeckOffline,
   generateDeckWithAI,
   type LlmProvider,
 } from '../utils/aiGenerator';
 import { sound } from '../utils/sound';
 
+export type CreatorSource = 'notes' | 'file' | 'web' | 'youtube';
+
 interface DeckCreatorModalProps {
   open: boolean;
+  source: CreatorSource;
   onClose: () => void;
   onCreated: (deck: Deck) => void;
 }
@@ -25,7 +42,15 @@ function readStored(key: string): string {
   }
 }
 
-export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalProps) {
+const TABS: { id: CreatorSource; label: string; icon: typeof FileText }[] = [
+  { id: 'notes', label: 'Notes', icon: FileText },
+  { id: 'file', label: 'PDF / DOC', icon: FileUp },
+  { id: 'web', label: 'Website', icon: Globe },
+  { id: 'youtube', label: 'YouTube', icon: Youtube },
+];
+
+export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreatorModalProps) {
+  const [tab, setTab] = useState<CreatorSource>(source);
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
   const [fileName, setFileName] = useState('');
@@ -34,6 +59,7 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
   const [linkUrl, setLinkUrl] = useState('');
   const [linkBusy, setLinkBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [status, setStatus] = useState('Building deck…');
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState<LlmProvider>(() => {
     const stored = readStored(STORAGE_KEYS.provider);
@@ -42,6 +68,10 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
   const [apiKey, setApiKey] = useState(() => readStored(STORAGE_KEYS.key));
   const [showKey, setShowKey] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) setTab(source);
+  }, [open, source]);
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +95,11 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
   if (!open) return null;
 
   const busy = extracting || generating || linkBusy;
-  const usesKey = provider !== 'openrouter' || Boolean(apiKey.trim());
+  const usesAI = provider === 'openrouter' || Boolean(apiKey.trim());
+
+  const addText = (chunk: string) => {
+    setText((prev) => `${prev ? `${prev}\n\n` : ''}${chunk}`.slice(0, 12000));
+  };
 
   const handleFile = async (file: File | null | undefined) => {
     if (!file) return;
@@ -75,15 +109,23 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
     if (!title.trim()) setTitle(name.slice(0, 44));
 
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const isDocx = /\.docx$/i.test(file.name);
     try {
       if (isPdf) {
         setExtracting(true);
         setProgress(0);
         const extracted = await extractPdfText(file, (r) => setProgress(r));
-        setText((prev) => `${prev ? `${prev}\n\n` : ''}${extracted}`.slice(0, 12000));
+        addText(extracted);
+      } else if (isDocx) {
+        setExtracting(true);
+        setProgress(0);
+        const extracted = await extractDocxText(file);
+        addText(extracted);
+      } else if (/\.doc$/i.test(file.name)) {
+        throw new Error('Old .doc files are not supported. Save the file as .docx or PDF, then try again.');
       } else {
         const raw = await file.text();
-        setText((prev) => `${prev ? `${prev}\n\n` : ''}${raw}`.slice(0, 12000));
+        addText(raw);
       }
       sound.pop();
     } catch (e) {
@@ -99,8 +141,9 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
     setError(null);
     setLinkBusy(true);
     try {
-      const result = await extractLinkText(url);
-      setText((prev) => `${prev ? `${prev}\n\n` : ''}${result.text}`.slice(0, 12000));
+      const result =
+        tab === 'youtube' ? await extractYouTubeTranscript(url) : await extractLinkText(url);
+      addText(result.text);
       if (!title.trim()) setTitle(result.source.replace(/\s*[-|]\s*YouTube.*$/i, '').slice(0, 44));
       setLinkUrl('');
       sound.pop();
@@ -116,18 +159,35 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
     setError(null);
     const clean = text.trim();
     if (clean.length < 120) {
-      setError('Paste at least a few sentences of notes (or upload a PDF) so there is enough to quiz you on.');
+      setError(
+        tab === 'file'
+          ? 'Add a PDF or Word file with enough text, or paste at least a few sentences of notes.'
+          : tab === 'web' || tab === 'youtube'
+            ? 'Import the page or video first (or paste a few sentences of notes) so there is enough to quiz you on.'
+            : 'Paste at least a few sentences of notes so there is enough to quiz you on.',
+      );
       return;
     }
     const deckTitle = title.trim() || fileName.replace(/\.[^.]+$/, '') || 'My Notes Deck';
     setGenerating(true);
+    setStatus(usesAI ? 'Asking the AI…' : 'Building deck…');
     try {
       const key = apiKey.trim();
-      // OpenRouter works without a user key: it uses CramJam's free models.
-      const useAI = provider === 'openrouter' || Boolean(key);
-      const deck = useAI
-        ? await generateDeckWithAI(clean, key, provider, deckTitle)
-        : generateDeckOffline(clean, deckTitle);
+      let deck: Deck;
+      if (usesAI) {
+        try {
+          deck = await generateDeckWithAI(clean, key, provider, deckTitle, setStatus);
+        } catch (aiError) {
+          // AI failed or timed out: still give the player a playable deck from the offline builder.
+          try {
+            deck = generateDeckOffline(clean, deckTitle);
+          } catch {
+            throw aiError;
+          }
+        }
+      } else {
+        deck = generateDeckOffline(clean, deckTitle);
+      }
       sound.streak(3);
       onCreated(deck);
       setText('');
@@ -136,13 +196,19 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
       setError(null);
       onClose();
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'Generation failed. Try again.';
-      // If the AI call failed, still offer the offline path when possible.
-      setError(message);
+      setError(e instanceof Error ? e.message : 'Generation failed. Try again.');
     } finally {
       setGenerating(false);
     }
   };
+
+  const busyLabel = generating
+    ? status
+    : linkBusy
+      ? tab === 'youtube'
+        ? 'Getting video script…'
+        : 'Reading webpage…'
+      : '';
 
   return (
     <div
@@ -161,9 +227,9 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
             <span className="pill">
               <Sparkles size={12} className="text-accent" /> AI deck builder
             </span>
-            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink">Study your own notes</h2>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink">Create a quiz deck</h2>
             <p className="mt-1.5 text-[15px] leading-relaxed text-muted">
-              Upload a PDF or paste lecture notes. Everything stays in your browser.
+              Pick a source: notes, a PDF or Word file, a webpage, or a YouTube video. Everything stays in your browser.
             </p>
           </div>
           <button
@@ -183,91 +249,162 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
           </div>
         )}
 
-        {/* Upload */}
-        <div className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-          <div>
-            <label htmlFor="deck-title" className="label mb-1.5 block">
-              Deck title (optional)
-            </label>
+        {/* Source tabs */}
+        <div className="segmented mt-6 w-full" role="tablist" aria-label="Deck source">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              disabled={busy}
+              onClick={() => {
+                setTab(id);
+                setError(null);
+                sound.tick();
+              }}
+              className="flex items-center justify-center gap-1.5"
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Deck title */}
+        <div className="mt-5">
+          <label htmlFor="deck-title" className="label mb-1.5 block">
+            Deck title (optional)
+          </label>
+          <input
+            id="deck-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={44}
+            placeholder="e.g. Bio 101 Midterm"
+            className="field"
+          />
+        </div>
+
+        {/* Source panel */}
+        {tab === 'file' && (
+          <div className="mt-4 rounded-2xl border-[0.5px] border-dashed border-black/20 p-5 text-center">
             <input
-              id="deck-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={44}
-              placeholder="e.g. Bio 101 Midterm"
-              className="field"
+              ref={fileRef}
+              type="file"
+              accept=".pdf,.docx,.doc,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+              className="hidden"
+              onChange={(e) => {
+                void handleFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
             />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => fileRef.current?.click()}
+              className="btn-primary mx-auto px-5 py-3 text-sm"
+            >
+              {extracting ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+              {extracting ? `Reading file ${Math.round(progress * 100)}%` : 'Choose a PDF or Word file'}
+            </button>
+            <p className="mt-2.5 text-xs leading-relaxed text-muted">
+              Supported: PDF, DOCX, TXT and MD files (up to 30 PDF pages).
+              {fileName && <> Current file: {fileName}</>}
+            </p>
           </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
-            className="hidden"
-            onChange={(e) => {
-              void handleFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => fileRef.current?.click()}
-            className="btn-secondary px-4 py-3 text-sm"
-          >
-            {extracting ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-            {extracting ? `Reading PDF ${Math.round(progress * 100)}%` : 'Upload PDF / TXT'}
-          </button>
-        </div>
+        )}
 
-        {/* Webpage / YouTube link */}
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <input
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleLink();
-              }
-            }}
-            disabled={busy}
-            inputMode="url"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="…or paste a webpage or YouTube link"
-            aria-label="Webpage or YouTube link"
-            className="field flex-1 py-2.5 text-sm"
-          />
-          <button
-            type="button"
-            disabled={busy || !linkUrl.trim()}
-            onClick={() => void handleLink()}
-            className="btn-secondary shrink-0 px-4 py-2.5 text-sm"
-          >
-            {linkBusy ? <Loader2 size={15} className="animate-spin" /> : <Link2 size={15} />}
-            {linkBusy ? 'Reading link…' : 'Import link'}
-          </button>
-        </div>
-        <p className="mt-1.5 text-xs leading-relaxed text-muted">
-          Reads the page text, or the YouTube captions when the video has them.
-        </p>
+        {tab === 'web' && (
+          <div className="mt-4">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleLink();
+                  }
+                }}
+                disabled={busy}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste a webpage link, e.g. https://en.wikipedia.org/wiki/Photosynthesis"
+                aria-label="Webpage link"
+                className="field flex-1 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                disabled={busy || !linkUrl.trim()}
+                onClick={() => void handleLink()}
+                className="btn-secondary shrink-0 px-4 py-2.5 text-sm"
+              >
+                {linkBusy ? <Loader2 size={15} className="animate-spin" /> : <Globe size={15} />}
+                {linkBusy ? 'Reading webpage…' : 'Read webpage'}
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">
+              Reads the visible text of a public page. Login-only pages will not work.
+            </p>
+          </div>
+        )}
 
-        {/* Notes */}
+        {tab === 'youtube' && (
+          <div className="mt-4">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleLink();
+                  }
+                }}
+                disabled={busy}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste a YouTube video link, e.g. https://www.youtube.com/watch?v=…"
+                aria-label="YouTube video link"
+                className="field flex-1 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                disabled={busy || !linkUrl.trim()}
+                onClick={() => void handleLink()}
+                className="btn-secondary shrink-0 px-4 py-2.5 text-sm"
+              >
+                {linkBusy ? <Loader2 size={15} className="animate-spin" /> : <Youtube size={15} />}
+                {linkBusy ? 'Getting video script…' : 'Get video script'}
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">
+              Uses the video captions (spoken script), not the page text. The video must be public and have captions.
+            </p>
+          </div>
+        )}
+
+        {/* Notes / imported text */}
         <div className="mt-4">
           <label htmlFor="deck-notes" className="label mb-1.5 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5">
-              <FileText size={13} /> Lecture notes
+              <FileText size={13} /> {tab === 'notes' ? 'Lecture notes' : 'Imported text (you can edit it)'}
             </span>
             <span className="font-normal text-faint">{text.length.toLocaleString()} / 12,000 chars</span>
           </label>
-          <textarea
-            id="deck-notes"
-            value={text}
-            onChange={(e) => setText(e.target.value.slice(0, 12000))}
-            rows={7}
-            placeholder="Paste your notes here…&#10;&#10;Tip: sentences like “Mitochondria are the powerhouse of the cell…” become great questions."
-            className="scroll-thin field resize-y leading-relaxed"
-          />
+          {(tab === 'notes' || text.length > 0) && (
+            <textarea
+              id="deck-notes"
+              value={text}
+              onChange={(e) => setText(e.target.value.slice(0, 12000))}
+              rows={tab === 'notes' ? 7 : 5}
+              placeholder="Paste your notes here…&#10;&#10;Tip: sentences like “Mitochondria are the powerhouse of the cell…” become great questions."
+              className="scroll-thin field resize-y leading-relaxed"
+            />
+          )}
         </div>
 
         {/* AI provider */}
@@ -328,17 +465,29 @@ export function DeckCreatorModal({ open, onClose, onCreated }: DeckCreatorModalP
                 {provider === 'gemini' ? 'Google Gemini' : 'OpenAI'} from your device. Leave it empty and CramJam builds a
                 basic deck offline instead.
               </>
-            )}
+            )}{' '}
+            If AI is busy or slow, CramJam builds a basic deck offline so you still get a quiz.
           </p>
         </div>
 
-        <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+        {generating && (
+          <p className="mt-4 flex items-center justify-center gap-2 text-[13px] font-medium text-muted" role="status">
+            <Loader2 size={14} className="animate-spin text-accent" /> {busyLabel} This can take up to a minute.
+          </p>
+        )}
+
+        <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
           <button type="button" onClick={onClose} disabled={busy} className="btn-secondary px-5 py-2.5 text-sm">
             Cancel
           </button>
-          <button type="button" onClick={() => void handleGenerate()} disabled={busy} className="btn-primary px-5 py-2.5 text-sm">
+          <button
+            type="button"
+            onClick={() => void handleGenerate()}
+            disabled={busy}
+            className="btn-primary px-5 py-2.5 text-sm"
+          >
             {generating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-            {generating ? (usesKey ? 'Asking the AI…' : 'Building deck…') : usesKey ? 'Generate with AI' : 'Generate Deck'}
+            {generating ? status : usesAI ? 'Generate with AI' : 'Generate Deck'}
           </button>
         </div>
       </div>
