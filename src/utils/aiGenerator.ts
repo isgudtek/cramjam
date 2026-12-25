@@ -632,8 +632,10 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
     const bluffs = (optionBluffs.length ? optionBluffs : fallbackBluffs).filter((b) => {
       const key = b.trim().toLowerCase();
       if (!key || seenBluff.has(key)) return false;
-      // A number answer needs number bluffs (and the other way round).
-      if (/\d/.test(b) !== /\d/.test(answer)) return false;
+      // A number answer needs number bluffs. A word answer rejects pure-number
+      // bluffs, but allows terms with digits like CO2 or FADH2.
+      const numLike = (t: string) => /^\s*[-+]?\d[\d.,]*\s*(%|[a-z]{1,2})?\s*$/i.test(t);
+      if (numLike(answer) ? !/\d/.test(b) : numLike(b)) return false;
       seenBluff.add(key);
       return true;
     });
