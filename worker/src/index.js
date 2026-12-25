@@ -16,8 +16,8 @@ const ALLOWED = [
 const NEBIUS_URL = 'https://api.studio.nebius.ai/v1/chat/completions';
 /** Models this Worker may call. First one is the default. */
 const MODELS = [
-  'deepseek-ai/DeepSeek-V4.1-Flash-1017-fast',
   'Qwen/Qwen3-30B-A3B-Instruct-2507',
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017-fast',
 ];
 const MAX_BODY_CHARS = 120000;
 const TOKEN_TTL_MS = 60 * 60 * 1000;

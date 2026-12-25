@@ -24,10 +24,10 @@ export const AI_PROXY_URL: string = (
   'https://cramjam-api.tazzcderq.workers.dev/ai'
 );
 
-/** Free Nebius models, tried in order until one answers with usable JSON. */
+/** Free Nebius models, tried in order until one answers with a full deck. */
 const NEBIUS_MODELS = [
-  'deepseek-ai/DeepSeek-V4.1-Flash-1017-fast',
   'Qwen/Qwen3-30B-A3B-Instruct-2507',
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017-fast',
 ];
 
 const MAX_PDF_PAGES = 30;
@@ -304,7 +304,7 @@ Before writing any questions, analyze the document to build a mental model:
 *Do not output Stage 1 directly—use it to drive the quality of Stage 2.*
 
 # STAGE 2: QUESTION GENERATION RULES
-Generate 6 questions. If the material is short, write as many good questions as it supports (at least 4).
+Generate exactly 10 questions. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).
 
 ## 1. Universal Quality Standards
 - **Zero Trivia:** Never ask about arbitrary dates, page/section numbers, formatting details, or minor stats unless they are central to understanding the document's core concept.
@@ -633,8 +633,10 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
   };
 }
 
-const MODEL_TIMEOUT_MS = 35000;
-const FREE_BUDGET_MS = 60000;
+const MODEL_TIMEOUT_MS = 40000;
+const FREE_BUDGET_MS = 65000;
+/** Ask the backup model for a new deck when the first one gives too few questions. */
+const TARGET_QUESTIONS = 8;
 const BYOK_TIMEOUT_MS = 45000;
 
 async function callGemini(text: string, apiKey: string): Promise<string> {
@@ -678,7 +680,7 @@ async function callNebiusModel(text: string, model: string, timeoutMs: number): 
       body: JSON.stringify({
         model,
         temperature: 0.4,
-        max_tokens: deepseek ? 10000 : 4000,
+        max_tokens: deepseek ? 10000 : 6000,
         ...(deepseek ? { reasoning_effort: 'low' } : {}),
         messages: [
           {
@@ -704,11 +706,14 @@ async function callNebiusModel(text: string, model: string, timeoutMs: number): 
 }
 
 /**
- * Try each Nebius model in order; return the first usable deck raw text.
+ * Try each Nebius model in order. Return at once when a model gives a full deck.
+ * If it gives fewer usable questions, keep it and try the backup model for more.
  * Each model has a time limit, and the whole loop has a budget, so the UI never hangs.
  */
 async function callNebius(text: string, onStatus?: (message: string) => void): Promise<string> {
   let lastError: unknown = null;
+  let bestRaw = '';
+  let bestCount = 0;
   const deadline = Date.now() + FREE_BUDGET_MS;
   for (let i = 0; i < NEBIUS_MODELS.length; i++) {
     const left = deadline - Date.now();
@@ -716,13 +721,18 @@ async function callNebius(text: string, onStatus?: (message: string) => void): P
     onStatus?.(i === 0 ? 'Understanding the material…' : 'Trying a second AI model…');
     try {
       const raw = await callNebiusModel(text, NEBIUS_MODELS[i], Math.min(MODEL_TIMEOUT_MS, left));
-      // Reject answers that are not a usable, grounded question list before trying the next model.
-      normalizeDeck(raw, 'probe', text);
-      return raw;
+      // Drop answers that are not a usable, grounded question list.
+      const deck = normalizeDeck(raw, 'probe', text);
+      if (deck.questions.length > bestCount) {
+        bestRaw = raw;
+        bestCount = deck.questions.length;
+      }
+      if (bestCount >= TARGET_QUESTIONS) return bestRaw;
     } catch (e) {
       lastError = e;
     }
   }
+  if (bestRaw) return bestRaw;
   throw lastError instanceof Error ? lastError : new Error('The AI is busy. Try again.');
 }
 

@@ -66,7 +66,7 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
 
 | Option | Needs a key? | Notes |
 | --- | --- | --- |
-| Free (Nebius) | No | The browser calls the CramJam Cloudflare Worker (`POST /ai`). The Worker adds the Nebius key and calls Nebius AI (`DeepSeek-V4.1-Flash-fast`, then `Qwen3-30B-A3B` as backup). Answers that are not in your text are dropped. |
+| Free (Nebius) | No | The browser calls the CramJam Cloudflare Worker (`POST /ai`). The Worker adds the Nebius key and calls Nebius AI (`Qwen3-30B-A3B` first, then `DeepSeek-V4.1-Flash-fast` as backup; it aims for 10 questions and switches model when a deck has fewer than 8). Answers that are not in your text are dropped. |
 | Google Gemini | Yes | `gemini-2.0-flash`. |
 | OpenAI | Yes | `gpt-4o-mini`. |
 
