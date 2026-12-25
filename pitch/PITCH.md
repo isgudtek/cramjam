@@ -10,6 +10,7 @@ CramJam turns any notes, PDF, webpage or YouTube video into a live multiplayer q
 | Repo | https://github.com/isgudtek/cramjam |
 | Explainer video | https://youtu.be/3_VzXSxP58Y |
 | Slide deck | [pitch/index.html](index.html) · [PDF](CramJam-Pitch-Deck.pdf) |
+| Business plan document | [PDF](CramJam-Business-Plan.pdf) · [HTML](CramJam-Business-Plan.html) |
 
 ---
 

@@ -8,7 +8,8 @@ Live app: **https://isgudtek.github.io/cramjam/**
 
 - **Slide deck (live):** https://isgudtek.github.io/cramjam/pitch/ (arrow keys to move, P to print)
 - **Slide deck (PDF):** https://isgudtek.github.io/cramjam/pitch/CramJam-Pitch-Deck.pdf
-- **Business plan & monetization:** [pitch/PITCH.md](pitch/PITCH.md)
+- **Business plan document (PDF):** https://isgudtek.github.io/cramjam/pitch/CramJam-Business-Plan.pdf · [HTML](https://isgudtek.github.io/cramjam/pitch/CramJam-Business-Plan.html)
+- **Business plan & monetization (Markdown):** [pitch/PITCH.md](pitch/PITCH.md)
 - **Hackathon submission description:** [SUBMISSION.md](SUBMISSION.md)
 - **Explainer video:** https://youtu.be/3_VzXSxP58Y
 
