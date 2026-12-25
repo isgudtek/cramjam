@@ -10,6 +10,8 @@ export type Phase =
   | 'LEADERBOARD'
   | 'RECAP';
 
+export type QuestionType = 'multiple_choice' | 'missing_word';
+
 export interface Question {
   id: string;
   /** Short concept label, used in the cheat sheet. */
@@ -21,6 +23,13 @@ export interface Question {
   explanation: string;
   /** Plausible wrong answers used by bots and boss-raid distractors. */
   botBluffs: string[];
+  /** Question format chosen by the quiz generator. */
+  type?: QuestionType;
+  /** Learning level from the generator (understand | apply | analyze). */
+  bloomLevel?: string;
+  difficulty?: string;
+  /** Exact quote from the source that proves the answer. */
+  sourceQuote?: string;
 }
 
 export interface Deck {

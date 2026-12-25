@@ -89,8 +89,14 @@ async function ai(request, env, origin) {
     model,
     messages,
     temperature: Math.min(1, Math.max(0, Number(input?.temperature) || 0.7)),
-    max_tokens: Math.min(3000, Math.max(200, Number(input?.max_tokens) || 2500)),
+    max_tokens: Math.min(12000, Math.max(200, Number(input?.max_tokens) || 3000)),
   };
+  // DeepSeek V4.1 reasons by default and the reasoning tokens count against
+  // max_tokens. Let callers set the effort so the answer is not cut off.
+  const effort = typeof input?.reasoning_effort === 'string' ? input.reasoning_effort : '';
+  if (model.startsWith('deepseek-') && ['none', 'low', 'medium', 'high', 'max'].includes(effort)) {
+    body.reasoning_effort = effort;
+  }
 
   let upstream;
   try {

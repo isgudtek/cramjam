@@ -154,6 +154,55 @@ export async function extractYouTubeTranscript(
   return { text, source: (data?.title ?? '').trim() || `YouTube video ${id}` };
 }
 
+/**
+ * Boilerplate selectors removed by the page reader before extraction.
+ * This keeps navigation, menus, footers, cookies, ads and forms out of the study text.
+ */
+const READER_REMOVE_SELECTOR = [
+  'nav',
+  'footer',
+  'header',
+  'aside',
+  '[role="navigation"]',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  '[role="complementary"]',
+  '[role="search"]',
+  '.sidebar',
+  '.menu',
+  '.nav',
+  '.navbar',
+  '.footer',
+  '.toc',
+  '#toc',
+  '.vector-toc',
+  '#mw-panel',
+  '.cookie',
+  '.cookie-banner',
+  '#cookie-banner',
+  '.advertisement',
+  '.ads',
+  '.related',
+  '.comments',
+  '#comments',
+  '.share',
+  '.breadcrumb',
+  '.pagination',
+  'script',
+  'style',
+  'noscript',
+  'svg',
+  'form',
+].join(', ');
+
+/** Lines that are site chrome, never study content. */
+const BOILERPLATE_LINE =
+  /^(skip to (main )?content|jump to (main )?content|site search|search|(main )?menu|toggle (navigation|menu)|watch live|(sign|log) in|register|subscribe|sign up|newsletter|share( this)?|follow us|back to top|cookies?( settings| policy)?|accept (all )?cookies?|manage (cookies|consent|preferences)|privacy policy|terms of (use|service)|advertisement|sponsored|we use cookies|this (website|site) uses cookies|by continuing to use|was this page helpful.*|learn how to contribute|edit this page)$/i;
+
+/** Section headings that start the appendix, not the main article. */
+const TAIL_SECTION =
+  /^(references|external links|see also|further reading|footnotes|bibliography|citations|sources|related articles|more from .{1,50}|you may also like)$/i;
+
 function cleanReaderText(markdown: string): string {
   let text = markdown;
   const marker = text.indexOf('Markdown Content:');
@@ -169,10 +218,27 @@ function cleanReaderText(markdown: string): string {
     const stop = tail.search(/\n\s*Show more\b/);
     if (stop > 200) text = text.slice(0, rec) + tail.slice(0, stop);
   }
-  return text
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  // Remove leftover menu lines, footers, cookie notices and appendix sections.
+  const lines = text.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const raw of lines) {
+    const line = raw.replace(/[ \t]+/g, ' ').trim();
+    if (!line) {
+      if (kept.length && kept[kept.length - 1] !== '') kept.push('');
+      continue;
+    }
+    const plain = line
+      .replace(/^[#>*\-\s]+/, '')
+      .replace(/[*_`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!plain || plain.length < 3) continue;
+    if (TAIL_SECTION.test(plain)) break;
+    if (BOILERPLATE_LINE.test(plain)) continue;
+    if (/^[-=–—·•\s]+$/.test(plain)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export async function extractLinkText(rawUrl: string): Promise<{ text: string; kind: LinkKind; source: string }> {
@@ -187,7 +253,19 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
   const target = rawUrl.trim();
   let res: Response;
   try {
-    res = await fetchWithTimeout(`https://r.jina.ai/${target}`, { headers: { Accept: 'text/plain' } }, 30000);
+    res = await fetchWithTimeout(
+      `https://r.jina.ai/${target}`,
+      {
+        headers: {
+          Accept: 'text/plain',
+          'X-Remove-Selector': READER_REMOVE_SELECTOR,
+          'X-Remove-Overlay': 'true',
+          'X-Retain-Images': 'none',
+          'X-Retain-Links': 'text',
+        },
+      },
+      30000,
+    );
   } catch {
     throw new Error('Could not reach the page reader. Check your connection, or paste the notes instead.');
   }
@@ -215,19 +293,75 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 }
 
 function buildPrompt(text: string): string {
-  return `Make 6 quiz questions from the study material below.
-Rules:
-- Use only facts from the material. Do not use outside knowledge.
-- Test the main ideas, not small details or dates.
-- Each question must make sense on its own, with one clearly correct answer.
-- Every question must have ENOUGH CONTEXT so a student can guess the blank meaningfully from the visible sentence alone. Do not write short or vague sentences with little context. The visible part must be a complete, informative sentence or two that points to one clear answer.
-- Keep the blank short (1 to 3 words). Do not hide long phrases or whole clauses. The answer word must fit the grammar of the sentence.
-- Each "answer" and "concept" must be copied from the material.
+  return `You are an expert Instructional Designer and Assessment Architect. Your task is to deeply analyze an extracted document, map its core ideas, and generate high-precision, pedagogically sound quiz questions in strict JSON format.
+
+# STAGE 1: DEEP COMPREHENSION (INTERNAL REASONING)
+Before writing any questions, analyze the document to build a mental model:
+1. **Core Thesis & Mechanisms:** What are the main principles, processes, or arguments? How does X cause or affect Y?
+2. **Boundary Conditions:** What are the rules, exceptions, prerequisites, or trade-offs mentioned?
+3. **Misconception Traps:** Where would a reader easily confuse two concepts, reverse a cause-and-effect relationship, or overlook an exception?
+
+*Do not output Stage 1 directly—use it to drive the quality of Stage 2.*
+
+# STAGE 2: QUESTION GENERATION RULES
+Generate 6 questions. If the material is short, write as many good questions as it supports (at least 4).
+
+## 1. Universal Quality Standards
+- **Zero Trivia:** Never ask about arbitrary dates, page/section numbers, formatting details, or minor stats unless they are central to understanding the document's core concept.
+- **100% Grounded:** Every answer must be unambiguously proven by the provided text. Never rely on outside knowledge.
+- **Self-Contained:** Never write "According to the text..." or "In paragraph 2...". Every question must read naturally on its own.
+- **Cognitive Depth:** Focus ~70% on **Application & Analysis** (mini-scenarios, "what happens if...", distinguishing concepts) and ~30% on **Conceptual Understanding** ("why does this work...").
+
+## 2. Format-Specific Rules
+### Type A: Multiple Choice (multiple_choice)
+- Provide 4 options (A, B, C, D).
+- **Plausible Distractors:** Every wrong option must be built from a real neighboring concept in the text or a realistic misreading—never silly, extreme, or obviously false.
+- **Length & Grammar Parity:** All 4 options must share the same grammatical structure and roughly the same word count (never make the correct answer noticeably longer or more detailed).
+- **Banned:** Never use "All of the above," "None of the above," or negative stems ("Which of the following is NOT...").
+- Keep every option concise: 1 to 12 words. The correct option must clearly answer the question.
+
+### Type B: Missing Word / Cloze (missing_word)
+- Use "___" (three underscores) to represent the missing term or short phrase (1–3 words max).
+- **High-Value Blanks Only:** Never blank out generic filler words, verbs like "is/causes," or trivia. Blank out the **pivotal concept, mechanism, or outcome** that changes the meaning of the sentence.
+- **Context Clues:** The sentence around "___" must contain enough context so only one specific term from the document fits accurately. The visible part must be a complete, informative sentence or two.
+- **Options:** Include 4 word/phrase choices (1 correct + 3 plausible distractors of the same kind and grammar).
+
+### Type C: True / False — NOT USED
+Do not generate true_false questions. This game needs four options for every question.
+
+## 3. Game Rules
 - Each question must have a different answer.
-- "botBluffs" are 3 WRONG answers that are the SAME KIND OF THING as the answer. If the answer is a person's role (poet), bluffs must be other roles (writer, scientist, painter). If the answer is a place, bluffs must be other places of the same level. If the answer is a number or date, bluffs must be other numbers or dates. If the answer is a process, bluffs must be other processes. Match the grammar too: same word type, same singular or plural form, same style and length. Never use a different kind of thing.
-- "explanation" must TEACH: 2 short sentences. First sentence says why the answer is right, using the material. Second sentence says why it matters or how to remember it.
-- If the material has fewer than 6 clear facts, write as many good questions as it supports (at least 4).
-Return only JSON: [{"concept":"2-4 words","prompt":"sentence with ______ blank","answer":"short answer","evidence":"sentence copied from the material","explanation":"teaches the answer","botBluffs":["x","y","z"]}]
+- \"concept\" is a short 2-4 word label for the idea the question tests (for the review sheet). It must NOT contain or reveal the answer.
+- \"accepted_text_answers\" must contain the exact correct option text and acceptable spelling or wording variations.
+- \"explanation\" must TEACH: 2 short sentences. The first says why the answer is right, using the material. The second says why the main distractor is a trap or how to remember it.
+- \"source_quote\" must be copied word-for-word from the material and prove the answer.
+
+# STAGE 3: FINAL SELF-AUDIT
+Before outputting JSON, verify every item:
+1. Does the source_quote verbatim prove the answer?
+2. Could a smart reader guess the answer without reading the document (via length bias or grammar clues)? If yes, rewrite the distractors.
+
+# OUTPUT SCHEMA (STRICT JSON ONLY)
+Return ONLY valid JSON with no markdown backticks or conversational text:
+{
+  "topic_title": "Concise title of the analyzed content",
+  "core_concepts_extracted": ["Key principle or mechanism 1", "Key principle or mechanism 2"],
+  "questions": [
+    {
+      "id": "q1",
+      "concept": "2-4 word concept label",
+      "type": "multiple_choice | missing_word",
+      "bloom_level": "understand | apply | analyze",
+      "difficulty": "easy | medium | hard",
+      "question": "Question text (use ___ for missing_word)",
+      "options": [{"id": "A", "text": "Option A"}, {"id": "B", "text": "Option B"}, {"id": "C", "text": "Option C"}, {"id": "D", "text": "Option D"}],
+      "correct_option_id": "B",
+      "accepted_text_answers": ["exact answer", "acceptable variation"],
+      "explanation": "Clear explanation of why the answer is right and why the main distractor is a trap.",
+      "source_quote": "Exact verbatim quote from the document that proves this answer."
+    }
+  ]
+}
 
 STUDY MATERIAL:
 """
@@ -235,19 +369,13 @@ ${text.slice(0, MAX_CHARS)}
 """`;
 }
 
-function stripJsonFences(raw: string): string {
-  let s = raw.trim();
-  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-  const start = s.indexOf('[');
-  const end = s.lastIndexOf(']');
-  if (start !== -1 && end !== -1 && end > start) s = s.slice(start, end + 1);
-  return s.trim();
-}
-
-/** Pull the first valid JSON array out of raw model text, ignoring extra text. */
-function extractJsonArray(raw: string): unknown {
-  let s = raw.trim().replace(/^```(?:json)?\s*/i, '');
-  for (let start = s.indexOf('['); start !== -1; start = s.indexOf('[', start + 1)) {
+/** Pull the first valid JSON object or array out of raw model text, ignoring extra text. */
+function extractJsonValue(raw: string): unknown {
+  const s = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  for (let start = 0; start < s.length; start++) {
+    const open = s[start];
+    if (open !== '{' && open !== '[') continue;
+    const close = open === '{' ? '}' : ']';
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -260,8 +388,8 @@ function extractJsonArray(raw: string): unknown {
         continue;
       }
       if (ch === '"') inString = true;
-      else if (ch === '[') depth++;
-      else if (ch === ']') {
+      else if (ch === open) depth++;
+      else if (ch === close) {
         depth--;
         if (depth === 0) {
           try {
@@ -273,8 +401,7 @@ function extractJsonArray(raw: string): unknown {
       }
     }
   }
-  // Last attempt: the old fence-stripping path.
-  return JSON.parse(stripJsonFences(raw));
+  return JSON.parse(s);
 }
 
 function normalizeForMatch(s: string): string {
@@ -309,48 +436,160 @@ function sameForm(answer: string, candidate: string): boolean {
   return true;
 }
 
+interface RawOption {
+  id: string;
+  text: string;
+}
+
+function readOptions(raw: unknown): RawOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, index) => {
+      const fallbackId = String.fromCharCode(65 + index);
+      if (typeof item === 'string') return { id: fallbackId, text: item.trim() };
+      if (item && typeof item === 'object') {
+        const o = item as Record<string, unknown>;
+        return {
+          id: typeof o.id === 'string' && o.id.trim() ? o.id.trim() : fallbackId,
+          text: typeof o.text === 'string' ? o.text.trim() : '',
+        };
+      }
+      return { id: fallbackId, text: '' };
+    })
+    .filter((o) => o.text);
+}
+
+function hasWordCountAtMost(text: string, max: number): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= max;
+}
+
 function normalizeDeck(rawText: string, title: string, sourceText: string): Deck {
-  const parsed: unknown = extractJsonArray(rawText);
-  if (!Array.isArray(parsed)) throw new Error('The AI response was not a list of questions.');
+  const parsed: unknown = extractJsonValue(rawText);
+  let items: unknown[];
+  let topicTitle = '';
+  let coreConcepts: string[] = [];
+
+  if (Array.isArray(parsed)) {
+    items = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    items = Array.isArray(obj.questions) ? obj.questions : [];
+    topicTitle = typeof obj.topic_title === 'string' ? obj.topic_title.trim() : '';
+    coreConcepts = Array.isArray(obj.core_concepts_extracted)
+      ? obj.core_concepts_extracted
+          .filter((c): c is string => typeof c === 'string')
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : [];
+  } else {
+    throw new Error('The AI response was not a quiz.');
+  }
 
   const source = normalizeForMatch(sourceText);
   const questions: Question[] = [];
-  const seenConcepts = new Set<string>();
+  const seenAnswers = new Set<string>();
+  const seenQuestions = new Set<string>();
   let droppedOffTopic = 0;
+  let droppedWeak = 0;
 
-  for (const item of parsed) {
+  for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
-    const concept = typeof obj.concept === 'string' ? obj.concept.trim() : '';
-    const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
-    const answer = typeof obj.answer === 'string' ? obj.answer.trim() : '';
-    const evidence = typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
-    const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
-    const bluffsRaw = Array.isArray(obj.botBluffs) ? obj.botBluffs : [];
-    const bluffs = bluffsRaw
-      .filter((b): b is string => typeof b === 'string')
-      .map((b) => b.trim())
-      .filter((b) => b && b.toLowerCase() !== answer.toLowerCase() && sameForm(answer, b));
+    const rawType = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : '';
+    if (rawType === 'true_false') continue; // Boss Raid needs 4 options.
 
-    if (!concept || !prompt || !answer) continue;
-    if (seenConcepts.has(concept.toLowerCase())) continue;
-    if (questions.some((q) => q.answer.toLowerCase() === answer.toLowerCase())) continue;
+    let question = typeof obj.question === 'string' ? obj.question.trim() : '';
+    if (!question && typeof obj.prompt === 'string') question = obj.prompt.trim();
+    const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
+    const sourceQuote = typeof obj.source_quote === 'string' ? obj.source_quote.trim() : '';
+    const bloomLevel = typeof obj.bloom_level === 'string' ? obj.bloom_level.trim() : '';
+    const difficulty = typeof obj.difficulty === 'string' ? obj.difficulty.trim() : '';
+    const options = readOptions(obj.options);
+    const accepted = Array.isArray(obj.accepted_text_answers)
+      ? obj.accepted_text_answers
+          .filter((a): a is string => typeof a === 'string')
+          .map((a) => a.trim())
+          .filter(Boolean)
+      : [];
+
+    const correctId = typeof obj.correct_option_id === 'string' ? obj.correct_option_id.trim() : '';
+    const correctOption =
+      options.find((o) => o.id === correctId) ??
+      options.find((o) => accepted.some((a) => normalizeForMatch(a) === normalizeForMatch(o.text)));
+    const answer = correctOption?.text ?? (typeof obj.answer === 'string' ? obj.answer.trim() : '');
+    if (!question || !answer) continue;
+
+    const hasBlank = /_{2,}/.test(question);
+    const type =
+      rawType === 'multiple_choice'
+        ? 'multiple_choice'
+        : rawType === 'missing_word'
+          ? 'missing_word'
+          : hasBlank
+            ? 'missing_word'
+            : 'multiple_choice';
+
+    if (type === 'missing_word') {
+      if (!hasBlank) {
+        // The model forgot the blank marker: put it where the answer appears.
+        const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const replaced = question.replace(new RegExp(escaped, 'i'), '___');
+        if (replaced === question) continue;
+        question = replaced;
+      }
+      if (!hasWordCountAtMost(answer, 4)) {
+        droppedWeak++;
+        continue;
+      }
+    }
+
+    const optionBluffs = options
+      .map((o) => o.text)
+      .filter((t) => t.toLowerCase() !== answer.toLowerCase());
+    const fallbackBluffs = Array.isArray(obj.botBluffs)
+      ? obj.botBluffs
+          .filter((b): b is string => typeof b === 'string')
+          .map((b) => b.trim())
+          .filter(Boolean)
+      : [];
+    const bluffs = (optionBluffs.length ? optionBluffs : fallbackBluffs).filter(
+      (b) => b && b.toLowerCase() !== answer.toLowerCase(),
+    );
+
+    const qKey = normalizeForMatch(question);
+    const aKey = normalizeForMatch(answer);
+    if (!aKey || seenAnswers.has(aKey) || seenQuestions.has(qKey)) continue;
 
     // Drop questions that are not grounded in the study material.
-    const grounded = appearsIn(source, answer) || (appearsIn(source, concept) && appearsIn(source, evidence));
+    const grounded = appearsIn(source, answer) || (sourceQuote !== '' && appearsIn(source, sourceQuote));
     if (!grounded) {
       droppedOffTopic++;
       continue;
     }
-    seenConcepts.add(concept.toLowerCase());
+
+    let concept = typeof obj.concept === 'string' ? obj.concept.trim() : '';
+    if (!concept) concept = topicTitle || coreConcepts[0] || 'Key idea';
+    // Never show the answer in the concept pill.
+    const cKey = normalizeForMatch(concept);
+    if (cKey && (cKey.includes(aKey) || aKey.includes(cKey))) {
+      concept = topicTitle || coreConcepts.find((c) => !normalizeForMatch(c).includes(aKey)) || 'Key idea';
+    }
+
+    seenAnswers.add(aKey);
+    seenQuestions.add(qKey);
 
     questions.push({
       id: makeId(8),
       concept: concept.slice(0, 60),
-      prompt: prompt.slice(0, 260),
-      answer: answer.slice(0, 80),
-      explanation: explanation.slice(0, 320) || `${concept} is ${answer}.`,
+      prompt: question.slice(0, 320),
+      answer: answer.slice(0, 100),
+      explanation: explanation.slice(0, 360) || `${answer} is the correct answer.`,
       botBluffs: bluffs.slice(0, 4),
+      type,
+      bloomLevel: bloomLevel || undefined,
+      difficulty: difficulty || undefined,
+      sourceQuote: sourceQuote || undefined,
     });
   }
 
@@ -358,15 +597,21 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
     throw new Error(
       droppedOffTopic > 0
         ? 'The AI wrote questions that were not in your notes. Try again, or use more detailed notes.'
-        : 'The AI returned too few usable questions. Try more detailed notes or another model.',
+        : droppedWeak > 0
+          ? 'The AI wrote questions with blanks that were too long. Try again, or use more detailed notes.'
+          : 'The AI returned too few usable questions. Try more detailed notes or another model.',
     );
   }
 
   // Backfill missing bluffs from other answers so every question is playable.
   const allAnswers = questions.map((q) => q.answer);
+  const cleanTitle = title.trim();
+  const finalTitle = (
+    cleanTitle && cleanTitle !== 'My Notes Deck' ? cleanTitle : topicTitle || cleanTitle || 'My Custom Deck'
+  ).slice(0, 44);
   return {
     id: `custom-${makeId(8)}`,
-    title: title.slice(0, 44) || 'My Custom Deck',
+    title: finalTitle,
     emoji: '📄',
     description: `${questions.length} questions generated from your notes.`,
     accent: 'cyan',
@@ -400,8 +645,11 @@ async function callGemini(text: string, apiKey: string): Promise<string> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: 'You are an expert Instructional Designer and Assessment Architect. You output only valid JSON objects. No markdown.' }],
+        },
         contents: [{ role: 'user', parts: [{ text: buildPrompt(text) }] }],
-        generationConfig: { temperature: 0.9, responseMimeType: 'application/json' },
+        generationConfig: { temperature: 0.4, responseMimeType: 'application/json' },
       }),
     },
     BYOK_TIMEOUT_MS,
@@ -419,6 +667,9 @@ async function callGemini(text: string, apiKey: string): Promise<string> {
 }
 
 async function callNebiusModel(text: string, model: string, timeoutMs: number): Promise<string> {
+  // DeepSeek V4.1 reasons by default and those tokens count against max_tokens.
+  // Low effort gives a deeper read of the material; 10k leaves room for the answer.
+  const deepseek = model.startsWith('deepseek-');
   const res = await fetchWithTimeout(
     AI_PROXY_URL,
     {
@@ -426,10 +677,14 @@ async function callNebiusModel(text: string, model: string, timeoutMs: number): 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        temperature: 0.7,
-        max_tokens: 3000,
+        temperature: 0.4,
+        max_tokens: deepseek ? 10000 : 4000,
+        ...(deepseek ? { reasoning_effort: 'low' } : {}),
         messages: [
-          { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+          {
+            role: 'system',
+            content: 'You are an expert Instructional Designer and Assessment Architect. You output only valid JSON objects. No markdown.',
+          },
           { role: 'user', content: buildPrompt(text) },
         ],
       }),
@@ -458,7 +713,7 @@ async function callNebius(text: string, onStatus?: (message: string) => void): P
   for (let i = 0; i < NEBIUS_MODELS.length; i++) {
     const left = deadline - Date.now();
     if (left < 4000) break;
-    onStatus?.(i === 0 ? 'Asking the AI…' : 'Trying a second AI model…');
+    onStatus?.(i === 0 ? 'Understanding the material…' : 'Trying a second AI model…');
     try {
       const raw = await callNebiusModel(text, NEBIUS_MODELS[i], Math.min(MODEL_TIMEOUT_MS, left));
       // Reject answers that are not a usable, grounded question list before trying the next model.
@@ -482,9 +737,13 @@ async function callOpenAI(text: string, apiKey: string): Promise<string> {
       },
       body: JSON.stringify({
         model: 'gpt-4o-mini',
-        temperature: 0.9,
+        temperature: 0.4,
+        response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: 'You output only valid JSON arrays. No markdown.' },
+          {
+            role: 'system',
+            content: 'You are an expert Instructional Designer and Assessment Architect. You output only valid JSON objects. No markdown.',
+          },
           { role: 'user', content: buildPrompt(text) },
         ],
       }),
@@ -501,7 +760,7 @@ async function callOpenAI(text: string, apiKey: string): Promise<string> {
   return out;
 }
 
-/** Generate a deck from notes. OpenRouter falls back to the built-in free model key. */
+/** Generate a deck from notes with the free proxy or a bring-your-own key. */
 export async function generateDeckWithAI(
   text: string,
   apiKey: string,

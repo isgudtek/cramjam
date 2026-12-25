@@ -170,7 +170,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
     }
     const deckTitle = title.trim() || fileName.replace(/\.[^.]+$/, '') || 'My Notes Deck';
     setGenerating(true);
-    setStatus(usesAI ? 'Asking the AI…' : 'Building deck…');
+    setStatus(usesAI ? 'Understanding the material…' : 'Building deck…');
     try {
       const key = apiKey.trim();
       let deck: Deck;
@@ -346,7 +346,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
               </button>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
-              Reads the visible text of a public page. Login-only pages will not work.
+              Reads only the main content of a public page (menus, footers and ads are removed). Login-only pages will not work.
             </p>
           </div>
         )}
@@ -452,8 +452,8 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
             {provider === 'nebius' ? (
               <>
-                Free option: CramJam uses a fast AI model (Nebius AI) with no key needed. The request goes through a
-                CramJam cloud service, so the key stays private.
+                Free option: CramJam uses a fast AI model with no key needed. The request goes through a CramJam
+                cloud service, so the key stays private.
               </>
             ) : (
               <>

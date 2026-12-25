@@ -57,7 +57,8 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
    - You can edit the imported text in the text box before you generate.
    - Choose a model: **Free** (Nebius AI through the CramJam Worker, works with no key), **Gemini** or **OpenAI** (BYOK).
        - Click **Generate**. Free AI normally takes 5–15 seconds. The button shows the current step, and CramJam falls back to an offline deck if AI fails.
-    - CramJam checks every AI question against your text. Questions with an answer that is not in your text are dropped, so the deck stays on topic.
+    - CramJam asks the AI to act as an instructional designer: first understand the core ideas, then write multiple-choice and fill-in-the-blank questions with plausible distractors, teaching explanations and a source quote.
+    - CramJam checks every AI question against your text. Questions with an answer or source quote that is not in your text are dropped, so the deck stays on topic.
     - The AI writes questions about the main ideas, gives a short teaching explanation, and gives wrong answers of the same kind as the right answer (for example: roles for a role answer, cities for a city answer).
 4. Choose the mode and deck, then **Start Match**.
 
@@ -72,7 +73,7 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
 - BYOK keys are stored only in this browser (`localStorage`) and sent directly from your device to the provider.
 - The Nebius key and the Ably key are **Cloudflare Worker secrets** (`worker/`). They are never put in the repo or in the browser bundle. The Worker only answers CramJam's own origins.
 - Multiplayer uses Ably channels (`cramjam-v1:room:<CODE>`). The browser gets a short-lived signed Ably token from the Worker, so the Ably key stays hidden.
-- Web page text is read with the public reader `r.jina.ai`. YouTube scripts (captions) are read with the free, keyless `api.freetranscriptapi.com` API (20 requests per hour per IP). Only use links you can access. YouTube videos must be public and have captions.
+- Web page text is read with the public reader `r.jina.ai`. CramJam asks the reader to remove navigation, menus, headers, footers, ads, cookie banners and forms, and to keep link text only. It then drops leftover boilerplate lines and appendix sections. YouTube scripts (captions) are read with the free, keyless `api.freetranscriptapi.com` API (20 requests per hour per IP). Only use links you can access. YouTube videos must be public and have captions.
 
 ## Tech stack
 
