@@ -307,6 +307,7 @@ Before writing any questions, analyze the document to build a mental model:
 Generate exactly 10 questions. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).
 
 ## 1. Universal Quality Standards
+- **No Negative Stems:** Never use "NOT", "EXCEPT" or "false" in a question. Ask what is true, allowed, or correct. (Wrong: "Which method is NOT allowed?" Right: "Which method is allowed?")
 - **Zero Trivia:** Never ask about arbitrary dates, page/section numbers, formatting details, or minor stats unless they are central to understanding the document's core concept.
 - **100% Grounded:** Every answer must be unambiguously proven by the provided text. Never rely on outside knowledge.
 - **Self-Contained:** Never write "According to the text..." or "In paragraph 2...". Every question must read naturally on its own.
@@ -520,6 +521,16 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
     const answer = correctOption?.text ?? (typeof obj.answer === 'string' ? obj.answer.trim() : '');
     if (!question || !answer) continue;
 
+    // The prompt bans negative stems; small models still write them sometimes.
+    if (/\b(not|except)\b/i.test(question) && /\b(which|what|select|choose)\b/i.test(question)) {
+      droppedWeak++;
+      continue;
+    }
+    if (options.some((o) => /^(all|none) of the above$/i.test(o.text))) {
+      droppedWeak++;
+      continue;
+    }
+
     const hasBlank = /_{2,}/.test(question);
     const type =
       rawType === 'multiple_choice'
@@ -636,7 +647,7 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
 const MODEL_TIMEOUT_MS = 40000;
 const FREE_BUDGET_MS = 65000;
 /** Ask the backup model for a new deck when the first one gives too few questions. */
-const TARGET_QUESTIONS = 8;
+const TARGET_QUESTIONS = 10;
 const BYOK_TIMEOUT_MS = 45000;
 
 async function callGemini(text: string, apiKey: string): Promise<string> {
