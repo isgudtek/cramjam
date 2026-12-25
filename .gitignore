@@ -5,6 +5,7 @@ dist
 
 worker/.dev.vars
 worker/.wrangler
+worker/.cloudflare
 
 video/node_modules/
 video/build/

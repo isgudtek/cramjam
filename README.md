@@ -96,7 +96,9 @@ src/
   utils/aiGenerator.ts     PDF/link extraction, prompts, AI and offline deck builders
 worker/
   src/index.js             Cloudflare Worker: POST /ai (Nebius) and GET /ably/token
-  wrangler.toml            Worker config (name: cramjam-api)
+  cloudflare.config.ts     Worker config for the cf CLI (name: cramjam-api)
+  wrangler.toml            Wrangler config for local dev (name: cramjam-api)
+  package.json             cf CLI for deploy
   utils/refraction.ts      Liquid Glass refraction script
   utils/sound.ts           Web Audio sound engine
   index.css                Liquid Glass tokens and component classes
@@ -112,16 +114,19 @@ The workflow in `.github/workflows/deploy.yml` builds the app and deploys `dist/
 
 ### Cloudflare Worker (keys)
 
-The Worker in `worker/` holds the secrets:
+Deployed at `https://cramjam-api.tazzcderq.workers.dev`. The Worker in `worker/` holds the secrets:
 
 ```bash
 cd worker
-npx wrangler secret put NEBIUS_KEY   # Nebius AI Studio key
-npx wrangler secret put ABLY_KEY     # Ably key: appId.keyId:secret
-npx wrangler deploy
+npm install
+npx cf auth login                    # once, if not logged in
+npx cf deploy                        # deploy the Worker
+printf '%s' "$NEBIUS_KEY" | npx cf workers secrets update NEBIUS_KEY --worker cramjam-api --type secret_text
+printf '%s' "$ABLY_KEY" | npx cf workers secrets update ABLY_KEY --worker cramjam-api --type secret_text
+curl -s https://cramjam-api.tazzcderq.workers.dev/health -H "Origin: https://isgudtek.github.io"
 ```
 
-Routes: `POST /ai` (Nebius proxy), `GET /ably/token` (signed Ably token), `GET /health`. Optional GitHub Actions variables `AI_PROXY_URL` and `ABLY_AUTH_URL` override the default Worker URLs.
+Use the Cloudflare `cf` CLI, not `wrangler login`: Wrangler OAuth login currently fails with a CSRF cookie error. Routes: `POST /ai` (Nebius proxy), `GET /ably/token` (signed Ably token), `GET /health`. Optional GitHub Actions variables `AI_PROXY_URL` and `ABLY_AUTH_URL` override the default Worker URLs.
 
 ## Known limits
 
