@@ -334,7 +334,10 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
   }
 }
 
-function buildPrompt(text: string): string {
+function buildPrompt(text: string, minQuestions: number = 10, strict: boolean = false): string {
+  const stage2Line = strict
+    ? `Generate at least ${minQuestions} questions. Each question must test a different idea. Never merge or repeat ideas; every question must test a different, distinct idea from the material.`
+    : `Generate at least ${minQuestions} questions if the material supports it. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).`;
   return `You are an expert Instructional Designer and Assessment Architect. Your task is to deeply analyze an extracted document, map its core ideas, and generate high-precision, pedagogically sound quiz questions in strict JSON format.
 
 # STAGE 1: DEEP COMPREHENSION (INTERNAL REASONING)
@@ -346,7 +349,7 @@ Before writing any questions, analyze the document to build a mental model:
 *Do not output Stage 1 directly—use it to drive the quality of Stage 2.*
 
 # STAGE 2: QUESTION GENERATION RULES
-Generate 15 questions. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).
+${stage2Line}
 
 ## 1. Universal Quality Standards
 - **No Negative Stems:** Never use "NOT", "EXCEPT" or "false" in a question. Ask what is true, allowed, or correct. (Wrong: "Which method is NOT allowed?" Right: "Which method is allowed?")
@@ -758,7 +761,13 @@ async function callGemini(text: string, apiKey: string): Promise<string> {
   return out;
 }
 
-async function callNebiusModel(text: string, model: string, timeoutMs: number): Promise<string> {
+async function callNebiusModel(
+  text: string,
+  model: string,
+  timeoutMs: number,
+  minQuestions: number = 10,
+  strict: boolean = false,
+): Promise<string> {
   // DeepSeek V4.1 reasons by default and those tokens count against max_tokens.
   // Low effort gives a deeper read of the material; 10k leaves room for the answer.
   const deepseek = model.startsWith('deepseek-');
@@ -777,7 +786,7 @@ async function callNebiusModel(text: string, model: string, timeoutMs: number): 
             role: 'system',
             content: 'You are an expert Instructional Designer and Assessment Architect. You output only valid JSON objects. No markdown.',
           },
-          { role: 'user', content: buildPrompt(text) },
+          { role: 'user', content: buildPrompt(text, minQuestions, strict) },
         ],
       }),
     },
@@ -820,6 +829,24 @@ async function callNebius(text: string, onStatus?: (message: string) => void): P
       if (bestCount >= TARGET_QUESTIONS) return bestRaw;
     } catch (e) {
       lastError = e;
+    }
+  }
+  // Second pass: still below the target? Force the model to produce more.
+  if (bestCount < TARGET_QUESTIONS) {
+    for (let i = 0; i < NEBIUS_MODELS.length; i++) {
+      const left = deadline - Date.now();
+      if (left < 4000) break;
+      try {
+        const raw = await callNebiusModel(text, NEBIUS_MODELS[i], Math.min(MODEL_TIMEOUT_MS, left), TARGET_QUESTIONS, true);
+        const deck = normalizeDeck(raw, 'probe', text);
+        if (deck.questions.length > bestCount) {
+          bestRaw = raw;
+          bestCount = deck.questions.length;
+        }
+        if (bestCount >= TARGET_QUESTIONS) return bestRaw;
+      } catch (e) {
+        // Keep the best deck we have.
+      }
     }
   }
   if (bestRaw) return bestRaw;
