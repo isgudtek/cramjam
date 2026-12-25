@@ -4,6 +4,16 @@ A multiplayer AI study game for the browser. Turn notes, PDFs, web pages or YouT
 
 Live app: **https://isgudtek.github.io/cramjam/**
 
+## Pitch deck, business plan & submission
+
+- **Slide deck (live):** https://isgudtek.github.io/cramjam/pitch/ (arrow keys to move, P to print)
+- **Slide deck (PDF):** https://isgudtek.github.io/cramjam/pitch/CramJam-Pitch-Deck.pdf
+- **Business plan & monetization:** [pitch/PITCH.md](pitch/PITCH.md)
+- **Hackathon submission description:** [SUBMISSION.md](SUBMISSION.md)
+- **Explainer video:** https://youtu.be/3_VzXSxP58Y
+
+The pitch covers the problem, product, business model (free with banner ads, 3-day trial, then weekly $4.99 or monthly $9.99 Pro, plus school seat licenses on web, iOS and Android), unit economics, market, and the TikTok / YouTube / Facebook / teacher marketing plan.
+
 ## Features
 
 - **3 preset decks** with questions, explanations and bot bluffs.

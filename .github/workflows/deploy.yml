@@ -28,6 +28,10 @@ jobs:
         env:
           VITE_AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}
           VITE_ABLY_AUTH_URL: ${{ vars.ABLY_AUTH_URL }}
+      - name: Add pitch deck to the site
+        run: |
+          mkdir -p dist/pitch
+          cp -R pitch/. dist/pitch/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
