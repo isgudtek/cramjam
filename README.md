@@ -66,14 +66,14 @@ The Vite config sets `base: './'`, so `dist/` works on GitHub Pages, Vercel, Net
 
 | Option | Needs a key? | Notes |
 | --- | --- | --- |
-| Free (Nebius) | No | The browser calls the CramJam Cloudflare Worker (`POST /ai`). The Worker adds the Nebius key and calls Nebius AI (`Qwen3-30B-A3B` first, then `DeepSeek-V4.1-Flash-fast` as backup; it aims for 10 questions and switches model when a deck has fewer than 8). Answers that are not in your text are dropped. |
+| Free (Nebius) | No | The browser calls the CramJam Cloudflare Worker (`POST /ai`). The Worker adds the Nebius key and calls Nebius AI (`Qwen3-30B-A3B` first, then `DeepSeek-V4.1-Flash-fast` as backup). The prompt asks for 15 questions; the app accepts 10 or more and switches model when a deck has fewer than 10. Questions with giveaways, negative stems, length bias, missing options, or answers not in your text are dropped. |
 | Google Gemini | Yes | `gemini-2.0-flash`. |
 | OpenAI | Yes | `gpt-4o-mini`. |
 
 - BYOK keys are stored only in this browser (`localStorage`) and sent directly from your device to the provider.
 - The Nebius key and the Ably key are **Cloudflare Worker secrets** (`worker/`). They are never put in the repo or in the browser bundle. The Worker only answers CramJam's own origins.
 - Multiplayer uses Ably channels (`cramjam-v1:room:<CODE>`). The browser gets a short-lived signed Ably token from the Worker, so the Ably key stays hidden.
-- Web page text is read with the public reader `r.jina.ai`. CramJam asks the reader to remove navigation, menus, headers, footers, ads, cookie banners and forms, and to keep link text only. It then drops leftover boilerplate lines and appendix sections. YouTube scripts (captions) are read with the free, keyless `api.freetranscriptapi.com` API (20 requests per hour per IP). Only use links you can access. YouTube videos must be public and have captions.
+- Web page text is read by the CramJam Worker (`GET /read?url=...`). The Worker loads the page and uses Mozilla Readability to keep only the main article, so menus, navigation, footers, sidebars, ads and forms are removed before quiz building. It drops leftover boilerplate lines, appendix sections and CSS junk. If that fails, the app falls back to the public reader `r.jina.ai` with the same cleaning. YouTube scripts (captions) are read with the free, keyless `api.freetranscriptapi.com` API (20 requests per hour per IP). Only use links you can access. YouTube videos must be public and have captions.
 
 ## Tech stack
 
@@ -95,7 +95,7 @@ src/
   utils/realtime.ts        Ably client and room channel helpers
   utils/aiGenerator.ts     PDF/link extraction, prompts, AI and offline deck builders
 worker/
-  src/index.js             Cloudflare Worker: POST /ai (Nebius) and GET /ably/token
+  src/index.js             Cloudflare Worker: POST /ai (Nebius), GET /read (page reader) and GET /ably/token
   cloudflare.config.ts     Worker config for the cf CLI (name: cramjam-api)
   wrangler.toml            Wrangler config for local dev (name: cramjam-api)
   package.json             cf CLI for deploy
@@ -126,7 +126,7 @@ printf '%s' "$ABLY_KEY" | npx cf workers secrets update ABLY_KEY --worker cramja
 curl -s https://cramjam-api.tazzcderq.workers.dev/health -H "Origin: https://isgudtek.github.io"
 ```
 
-Use the Cloudflare `cf` CLI, not `wrangler login`: Wrangler OAuth login currently fails with a CSRF cookie error. Routes: `POST /ai` (Nebius proxy), `GET /ably/token` (signed Ably token), `GET /health`. Optional GitHub Actions variables `AI_PROXY_URL` and `ABLY_AUTH_URL` override the default Worker URLs.
+Use the Cloudflare `cf` CLI, not `wrangler login`: Wrangler OAuth login currently fails with a CSRF cookie error. Routes: `POST /ai` (Nebius proxy), `GET /read` (main article text of a public page), `GET /ably/token` (signed Ably token), `GET /health`. Optional GitHub Actions variables `AI_PROXY_URL` and `ABLY_AUTH_URL` override the default Worker URLs.
 
 ## Known limits
 

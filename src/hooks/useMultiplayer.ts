@@ -21,7 +21,7 @@ import { openAblyClient, roomChannel } from '../utils/realtime';
 /* ------------------------------------------------------------------ */
 
 const PROTOCOL = 1;
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 10;
 
 const INTRO_MS = 3200;
 const BLUFF_SUBMIT_MS = 20000;

@@ -170,7 +170,6 @@ export function RoundIntro({ snapshot }: { snapshot: Snapshot }) {
           className="card mt-10 w-full animate-slide-up p-6 text-left sm:p-8"
           style={{ animationDelay: '0.12s' }}
         >
-          <span className="pill mb-3">{q.concept}</span>
           <p className="text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">{q.prompt}</p>
         </div>
       )}

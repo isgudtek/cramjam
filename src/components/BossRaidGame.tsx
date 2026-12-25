@@ -159,7 +159,7 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
 
       {/* Question */}
       <div className="card mt-4 p-6 sm:p-7">
-        <span className="pill mb-3">{question.concept}</span>
+        <span className="pill mb-3">{snapshot.phase === 'REVEAL' ? question.concept : 'Question'}</span>
         <p className="text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">
           <PromptText prompt={question.prompt} answer={question.answer} filled={snapshot.phase === 'REVEAL'} />
         </p>

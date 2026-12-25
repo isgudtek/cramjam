@@ -24,6 +24,9 @@ export const AI_PROXY_URL: string = (
   'https://cramjam-api.tazzcderq.workers.dev/ai'
 );
 
+/** Same Worker, page reader endpoint: GET /read?url=... returns only the main article text. */
+const AI_READ_URL: string = `${AI_PROXY_URL.replace(/\/ai\/?$/, '')}/read`;
+
 /** Free Nebius models, tried in order until one answers with a full deck. */
 const NEBIUS_MODELS = [
   'Qwen/Qwen3-30B-A3B-Instruct-2507',
@@ -197,11 +200,11 @@ const READER_REMOVE_SELECTOR = [
 
 /** Lines that are site chrome, never study content. */
 const BOILERPLATE_LINE =
-  /^(skip to (main )?content|jump to (main )?content|site search|search|(main )?menu|toggle (navigation|menu)|watch live|(sign|log) in|register|subscribe|sign up|newsletter|share( this)?|follow us|back to top|cookies?( settings| policy)?|accept (all )?cookies?|manage (cookies|consent|preferences)|privacy policy|terms of (use|service)|advertisement|sponsored|we use cookies|this (website|site) uses cookies|by continuing to use|was this page helpful.*|learn how to contribute|edit this page)$/i;
+  /^(skip to (main )?content|jump to (main )?content|site search|search|(main )?menu|toggle (navigation|menu)|watch live|(sign|log) ?in|register|subscribe|sign up|newsletter|share( this)?|follow us|back to top|cookies?( settings| policy)?|accept (all )?cookies?|manage (cookies|consent|preferences)|privacy policy|terms of (use|service)|advertisement|sponsored|we use cookies|this (website|site) uses cookies|by continuing to use|was this (page|article) helpful.*|learn how to contribute|edit this page|report (a problem|an issue|a bug).*|this page was last (modified|updated|edited).*|last (updated|modified)( on)?[: ].*|view (source|history)|discussion|create account|personal tools|pages for logged out editors.*)$/i;
 
 /** Section headings that start the appendix, not the main article. */
 const TAIL_SECTION =
-  /^(references|external links|see also|further reading|footnotes|bibliography|citations|sources|related articles|more from .{1,50}|you may also like)$/i;
+  /^(references|external links|see also|further reading|footnotes|bibliography|citations|sources|notes and references|specifications|browser compatibility|related articles|more from .{1,50}|you may also like)$/i;
 
 function cleanReaderText(markdown: string): string {
   let text = markdown;
@@ -221,6 +224,7 @@ function cleanReaderText(markdown: string): string {
   // Remove leftover menu lines, footers, cookie notices and appendix sections.
   const lines = text.split(/\r?\n/);
   const kept: string[] = [];
+  const seen = new Set<string>();
   for (const raw of lines) {
     const line = raw.replace(/[ \t]+/g, ' ').trim();
     if (!line) {
@@ -235,10 +239,29 @@ function cleanReaderText(markdown: string): string {
     if (!plain || plain.length < 3) continue;
     if (TAIL_SECTION.test(plain)) break;
     if (BOILERPLATE_LINE.test(plain)) continue;
+    // CSS or JS leftovers from inline style blocks.
+    if (/[{}]/.test(plain) && /;/.test(plain) && !/[.!?](\s|$)/.test(plain)) continue;
+    if (!/[a-z]{2}/i.test(plain)) continue;
     if (/^[-=–—·•\s]+$/.test(plain)) continue;
+    const key = plain.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     kept.push(line);
   }
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Cut study text at a paragraph or sentence end near the limit, not mid-word. */
+function cutAtBoundary(text: string, max: number): string {
+  const s = text.trim();
+  if (s.length <= max) return s;
+  const slice = s.slice(0, max);
+  const para = slice.lastIndexOf('\n\n');
+  if (para >= max * 0.55) return slice.slice(0, para).trim();
+  const stop = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('.\n'), slice.lastIndexOf('? '), slice.lastIndexOf('! '));
+  if (stop >= max * 0.55) return slice.slice(0, stop + 1).trim();
+  const space = slice.lastIndexOf(' ');
+  return (space >= max * 0.8 ? slice.slice(0, space) : slice).trim();
 }
 
 export async function extractLinkText(rawUrl: string): Promise<{ text: string; kind: LinkKind; source: string }> {
@@ -251,6 +274,25 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
     return { text: yt.text, kind, source: yt.source };
   }
   const target = rawUrl.trim();
+  // 1. CramJam's reader: the Worker loads the page and uses Mozilla Readability
+  //    to keep only the main article. Menus, footers and sidebars are removed.
+  try {
+    const res = await fetchWithTimeout(
+      `${AI_READ_URL}?url=${encodeURIComponent(target)}`,
+      { headers: { Accept: 'application/json' } },
+      20000,
+    );
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as { title?: string; text?: string } | null;
+      const text = cutAtBoundary((data?.text ?? '').replace(/\n{3,}/g, '\n\n').trim(), MAX_CHARS);
+      if (text.length >= 120) {
+        return { text, kind, source: (data?.title ?? '').trim() || target };
+      }
+    }
+  } catch {
+    /* fall through to the public reader */
+  }
+  // 2. Fallback: the public r.jina.ai reader with extra cleaning in cleanReaderText.
   let res: Response;
   try {
     res = await fetchWithTimeout(
@@ -273,7 +315,7 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
     throw new Error(`Could not read that link (${res.status}). Make sure the page is public, or paste the notes instead.`);
   }
   const raw = await res.text();
-  const text = cleanReaderText(raw).slice(0, MAX_CHARS);
+  const text = cutAtBoundary(cleanReaderText(raw), MAX_CHARS);
   if (text.length < 120) {
     throw new Error('That page had too little readable text. Try another link, or paste the notes instead.');
   }
@@ -304,10 +346,11 @@ Before writing any questions, analyze the document to build a mental model:
 *Do not output Stage 1 directly—use it to drive the quality of Stage 2.*
 
 # STAGE 2: QUESTION GENERATION RULES
-Generate exactly 10 questions. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).
+Generate 15 questions. Each question must test a different idea. If the material is short, write as many good questions as it supports (at least 4).
 
 ## 1. Universal Quality Standards
 - **No Negative Stems:** Never use "NOT", "EXCEPT" or "false" in a question. Ask what is true, allowed, or correct. (Wrong: "Which method is NOT allowed?" Right: "Which method is allowed?")
+- **Ignore Site Chrome:** The material may come from a webpage. Ignore menus, navigation links, footers, cookie notices, ads, sign-in prompts, related links, and page metadata. Never write a question about the website, page layout, or navigation.
 - **Zero Trivia:** Never ask about arbitrary dates, page/section numbers, formatting details, or minor stats unless they are central to understanding the document's core concept.
 - **100% Grounded:** Every answer must be unambiguously proven by the provided text. Never rely on outside knowledge.
 - **Self-Contained:** Never write "According to the text..." or "In paragraph 2...". Every question must read naturally on its own.
@@ -332,6 +375,7 @@ Do not generate true_false questions. This game needs four options for every que
 
 ## 3. Game Rules
 - Each question must have a different answer.
+- The question must not give away the answer: never include the correct answer text in the question stem, and never make the correct option longer or more detailed than the wrong options.
 - \"concept\" is a short 2-4 word label for the idea the question tests (for the review sheet). It must NOT contain or reveal the answer.
 - \"accepted_text_answers\" must contain the exact correct option text and acceptable spelling or wording variations.
 - \"explanation\" must TEACH: 2 short sentences. The first says why the answer is right, using the material. The second says why the main distractor is a trap or how to remember it.
@@ -526,7 +570,16 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
       droppedWeak++;
       continue;
     }
-    if (options.some((o) => /^(all|none) of the above$/i.test(o.text))) {
+    if (options.some((o) => /^(all|none|both) of the (above|these)$/i.test(o.text))) {
+      droppedWeak++;
+      continue;
+    }
+    // Never quiz website chrome (menus, footers, cookies, "this page").
+    if (
+      /\b(this (web)?page|on this page|this article|this website|this site|navigation (bar|menu)|sidebar|footer|menu bar|cookie (banner|notice|policy)|breadcrumb|sign[- ]in|log[- ]in|newsletter|advertisement)\b/i.test(
+        question,
+      )
+    ) {
       droppedWeak++;
       continue;
     }
@@ -555,6 +608,13 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
       }
     }
 
+    // The correct answer must not appear in the question stem (giveaway).
+    const answerKey = normalizeForMatch(answer);
+    if (answerKey.length >= 4 && ` ${normalizeForMatch(question)} `.includes(` ${answerKey} `)) {
+      droppedWeak++;
+      continue;
+    }
+
     const optionBluffs = options
       .map((o) => o.text)
       .filter((t) => t.toLowerCase() !== answer.toLowerCase());
@@ -564,9 +624,28 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
           .map((b) => b.trim())
           .filter(Boolean)
       : [];
-    const bluffs = (optionBluffs.length ? optionBluffs : fallbackBluffs).filter(
-      (b) => b && b.toLowerCase() !== answer.toLowerCase(),
-    );
+    // Keep only distinct wrong options. Every question needs 3 of them.
+    const seenBluff = new Set<string>([answer.trim().toLowerCase()]);
+    const bluffs = (optionBluffs.length ? optionBluffs : fallbackBluffs).filter((b) => {
+      const key = b.trim().toLowerCase();
+      if (!key || seenBluff.has(key)) return false;
+      // A number answer needs number bluffs (and the other way round).
+      if (/\d/.test(b) !== /\d/.test(answer)) return false;
+      seenBluff.add(key);
+      return true;
+    });
+    if (bluffs.length < 3) {
+      droppedWeak++;
+      continue;
+    }
+    // Length bias: the correct option must not be much longer than the wrong ones.
+    if (type === 'multiple_choice') {
+      const avgWrong = bluffs.reduce((sum, b) => sum + b.length, 0) / bluffs.length;
+      if (answer.length > avgWrong * 1.8 && answer.length - avgWrong > 12) {
+        droppedWeak++;
+        continue;
+      }
+    }
 
     const qKey = normalizeForMatch(question);
     const aKey = normalizeForMatch(answer);
@@ -646,7 +725,7 @@ function normalizeDeck(rawText: string, title: string, sourceText: string): Deck
 
 const MODEL_TIMEOUT_MS = 40000;
 const FREE_BUDGET_MS = 65000;
-/** Ask the backup model for a new deck when the first one gives too few questions. */
+/** The prompt asks for 15 questions; accept 10+, and try the backup model below that. */
 const TARGET_QUESTIONS = 10;
 const BYOK_TIMEOUT_MS = 45000;
 
@@ -691,7 +770,7 @@ async function callNebiusModel(text: string, model: string, timeoutMs: number): 
       body: JSON.stringify({
         model,
         temperature: 0.4,
-        max_tokens: deepseek ? 10000 : 6000,
+        max_tokens: deepseek ? 10000 : 8000,
         ...(deepseek ? { reasoning_effort: 'low' } : {}),
         messages: [
           {
