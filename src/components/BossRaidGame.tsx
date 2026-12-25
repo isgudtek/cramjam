@@ -129,9 +129,16 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
                   {snapshot.deck.title} Final
                 </h2>
               </div>
-              <span className="text-sm font-semibold tabular-nums text-ink">
-                {snapshot.bossHp.toLocaleString()} <span className="font-normal text-faint">/ {snapshot.bossMaxHp.toLocaleString()}</span>
-              </span>
+              <div className="flex items-center gap-2.5">
+                {snapshot.phase === 'REVEAL' && totalDealt > 0 && (
+                  <span className="animate-bounce-up whitespace-nowrap rounded-full bg-positive/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-positive">
+                    -{totalDealt.toLocaleString()} HP
+                  </span>
+                )}
+                <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
+                  {snapshot.bossHp.toLocaleString()} <span className="font-normal text-faint">/ {snapshot.bossMaxHp.toLocaleString()}</span>
+                </span>
+              </div>
             </div>
             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-black/[0.08]">
               <div
@@ -145,11 +152,6 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
           </div>
         </div>
 
-        {snapshot.phase === 'REVEAL' && totalDealt > 0 && (
-          <div className="pointer-events-none absolute right-5 top-4 animate-bounce-up text-2xl font-semibold text-positive">
-            -{totalDealt.toLocaleString()} HP
-          </div>
-        )}
         {snapshot.phase === 'REVEAL' && snapshot.bossHp <= 0 && (
           <div className="absolute inset-0 grid place-items-center bg-white/95">
             <p className="animate-pop-in text-3xl font-semibold tracking-tight text-ink">BOSS DEFEATED! 🎉</p>

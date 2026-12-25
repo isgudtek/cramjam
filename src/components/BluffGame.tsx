@@ -173,8 +173,8 @@ export function BluffGame({ snapshot, selfId, isHost, getServerNow, onSubmit, on
           <div className="grid gap-2.5">
             {snapshot.options
               .filter((o) => o.authorId !== selfId)
-              .map((o) => {
-                const letter = String.fromCharCode(65 + snapshot.options.findIndex((x) => x.id === o.id));
+              .map((o, idx) => {
+                const letter = String.fromCharCode(65 + idx);
                 const selected = myVote === o.id;
                 return (
                   <button
