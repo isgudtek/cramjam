@@ -121,9 +121,6 @@ export function LandingHero({
       <div className="mx-auto max-w-3xl text-center">
         <div className="flex flex-wrap items-center justify-center gap-2">
           <span className="pill">
-            <Sparkles size={12} className="text-accent" /> Agora EdTech Sprint
-          </span>
-          <span className="pill">
             <Users size={12} /> Live multiplayer study arena
           </span>
         </div>

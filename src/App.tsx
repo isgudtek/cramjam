@@ -422,7 +422,7 @@ export default function App() {
 
       <footer className="px-4 py-8 text-center text-xs text-muted">
         <p>
-          CramJam · Agora EdTech Sprint · peer-to-peer rooms, zero accounts, all sound synthesized in your browser.
+          CramJam · peer-to-peer rooms, zero accounts, all sound synthesized in your browser.
         </p>
         {visitors !== null && (
           <p className="mt-1.5">
