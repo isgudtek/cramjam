@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Deck } from '../types';
 import {
+  ContentBlockedError,
   STORAGE_KEYS,
   extractDocxText,
   extractLinkText,
@@ -178,6 +179,8 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
         try {
           deck = await generateDeckWithAI(clean, key, provider, deckTitle, setStatus);
         } catch (aiError) {
+          // Adult or NSFW notes stay blocked: never make a deck from them.
+          if (aiError instanceof ContentBlockedError) throw aiError;
           // AI failed or timed out: still give the player a playable deck from the offline builder.
           try {
             deck = generateDeckOffline(clean, deckTitle);

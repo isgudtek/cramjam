@@ -137,6 +137,13 @@ export default function App() {
         if (item) {
           published.add(deck.id);
           changed = true;
+          setCustomDecks((prev) =>
+            prev.map((d) =>
+              d.id === deck.id
+                ? { ...d, image: item.image || d.image, imageCredit: item.imageCredit || d.imageCredit, group: item.group || d.group }
+                : d,
+            ),
+          );
         }
       }
       if (changed) savePublishedIds([...published]);
@@ -229,6 +236,13 @@ export default function App() {
         const published = new Set(loadPublishedIds());
         published.add(deck.id);
         savePublishedIds([...published]);
+        setCustomDecks((prev) =>
+          prev.map((d) =>
+            d.id === deck.id
+              ? { ...d, image: item.image || d.image, imageCredit: item.imageCredit || d.imageCredit, group: item.group || d.group }
+              : d,
+          ),
+        );
       }
       loadShowcase();
       // If the save was slow or failed, check again shortly so the quiz shows up when it lands.

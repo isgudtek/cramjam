@@ -52,6 +52,35 @@ const SHOWCASE_PREFIX = 'deck:';
 const MAX_SHOWCASE_BODY = 100000;
 const IMAGE_UA = 'CramJam/1.0 (study quiz showcase; https://isgudtek.github.io/cramjam/)';
 
+/** Adult or NSFW text is never quizzed, proxied or shared. */
+const NSFW_HARD =
+  /\b(porn(?:ography|ographic)?|hentai|erotica|erotic|nsfw|onlyfans|camgirl|sexting|masturbat\w*|blowjob|handjob|dildo|bdsm|fetish\w*|incest|rap(?:e|ed|ist)|pedophil\w*|molest\w*|xxx|strip club|brothel|prostitut\w*|sex tape|webcam sex)\b/i;
+const NSFW_SOFT =
+  /\b(nude|nudity|naked|boobs?|breasts?|tits?|horny|kink(?:y|s)?|whore|slut|bitch|fuck\w*|dick|cock|pussy|ass|orgasm\w*|ejaculat\w*|sexual intercourse)\b/gi;
+
+function isNsfwText(text) {
+  if (typeof text !== 'string' || !text) return false;
+  if (NSFW_HARD.test(text)) return true;
+  const soft = new Set();
+  for (const m of text.toLowerCase().match(NSFW_SOFT) ?? []) soft.add(m.replace(/s$/, ''));
+  return soft.size >= 2;
+}
+
+function deckText(deck) {
+  return [
+    deck.title,
+    deck.description,
+    ...deck.questions.flatMap((q) => [
+      q.concept,
+      q.prompt,
+      q.answer,
+      q.explanation,
+      q.sourceQuote || '',
+      ...(q.botBluffs || []),
+    ]),
+  ].join(' ');
+}
+
 /** Lines that are site chrome, never study content. */
 const BOILERPLATE_LINE =
   /^(skip to (main )?content|jump to (main )?content|site search|search|(main )?menu|toggle (navigation|menu)|watch live|(sign|log) ?in|register|subscribe|sign up|newsletter|share( this)?|follow us|back to top|cookies?( settings| policy)?|accept (all )?cookies?|manage (cookies|consent|preferences)|privacy policy|terms of (use|service)|advertisement|sponsored|we use cookies|this (website|site) uses cookies|by continuing to use|was this (page|article) helpful.*|learn how to contribute|edit this page|report (a problem|an issue|a bug).*|this page was last (modified|updated|edited).*|last (updated|modified)( on)?[: ].*|view (source|history)|discussion|create account|personal tools|pages for logged out editors.*)$/i;
@@ -279,6 +308,20 @@ async function ai(request, env, origin) {
   const model = MODELS.includes(input?.model) ? input.model : MODELS[0];
   const messages = Array.isArray(input?.messages) ? input.messages : null;
   if (!messages || messages.length === 0) return json({ error: 'messages is required.' }, 400, origin);
+
+  // School-safe guard: scan only the study material part of user prompts.
+  for (const m of messages) {
+    if (m?.role !== 'user' || typeof m.content !== 'string') continue;
+    const cut = m.content.lastIndexOf('STUDY MATERIAL:');
+    const material = cut >= 0 ? m.content.slice(cut) : '';
+    if (material && isNsfwText(material)) {
+      return json(
+        { error: 'These notes look like adult or NSFW material. CramJam makes school-safe quizzes only.' },
+        400,
+        origin,
+      );
+    }
+  }
 
   const body = {
     model,
@@ -569,7 +612,7 @@ function titleQuery(title) {
   ]);
   const words = cleanQuery(title)
     .split(' ')
-    .filter((w) => w.length > 2 && !stop.has(w.toLowerCase()));
+    .filter((w) => w.length > 2 && !stop.has(w.toLowerCase()) && !/^\d+$/.test(w));
   return words.slice(0, 3).join(' ');
 }
 
@@ -624,7 +667,9 @@ async function wikipediaImage(query) {
 }
 
 async function findImage(query, deckTitle) {
-  const candidates = [...new Set([cleanQuery(query), titleQuery(deckTitle)].filter((q) => q.length >= 2))];
+  const short = titleQuery(deckTitle);
+  const firstWord = short.split(' ')[0] || '';
+  const candidates = [...new Set([cleanQuery(query), short, firstWord].filter((q) => q.length >= 2))];
   const work = (async () => {
     for (const q of candidates) {
       const found = (await wikimediaImage(q)) || (await wikipediaImage(q)) || (await openverseImage(q));
@@ -687,6 +732,9 @@ async function showcasePost(request, env, origin) {
   }
   const deck = sanitizeDeck(body?.deck);
   if (!deck) return json({ error: 'A quiz needs a title and at least one question.' }, 400, origin);
+  if (isNsfwText(deckText(deck))) {
+    return json({ error: 'That quiz has adult or NSFW content. CramJam shares school-safe quizzes only.' }, 400, origin);
+  }
   const creator = cleanText(body?.creator, 20) || 'A student';
   const id = await deckHash(deck);
   const key = SHOWCASE_PREFIX + id;
@@ -713,6 +761,28 @@ async function showcasePost(request, env, origin) {
   return json({ created: true, item }, 200, origin);
 }
 
+/** A free card picture for a deck title, cached in KV so repeat calls are fast. */
+async function imageGet(request, env, origin) {
+  const url = new URL(request.url);
+  const title = cleanText(url.searchParams.get('title'), 60);
+  if (!title) return json({ error: 'title is required.' }, 400, origin);
+  const cacheKey = 'img:' + (await deckHash({ title, questions: [] }));
+  if (env.SHOWCASE) {
+    const hit = await env.SHOWCASE.get(cacheKey, 'json');
+    if (hit && typeof hit.image === 'string') return json(hit, 200, origin);
+  }
+  const found = await findImage('', title);
+  const out = { image: found?.image || '', imageCredit: found?.imageCredit || '' };
+  if (env.SHOWCASE) {
+    try {
+      await env.SHOWCASE.put(cacheKey, JSON.stringify(out), { expirationTtl: out.image ? 2592000 : 3600 });
+    } catch {
+      /* cache is best effort */
+    }
+  }
+  return json(out, 200, origin);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -737,6 +807,10 @@ export default {
       if (request.method === 'GET') return showcaseGet(request, env, origin);
       if (request.method === 'POST') return showcasePost(request, env, origin);
       return json({ error: 'method not allowed' }, 405, origin);
+    }
+    if (url.pathname === '/image') {
+      if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, origin);
+      return imageGet(request, env, origin);
     }
     return json({ error: 'not found' }, 404, origin);
   },

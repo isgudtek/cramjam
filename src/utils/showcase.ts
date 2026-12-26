@@ -100,6 +100,31 @@ export async function fetchShowcaseDeck(id: string): Promise<Deck> {
   return deck;
 }
 
+/** A free card picture for a deck title. Cached in memory and on the Worker. */
+const imageCache = new Map<string, { image: string; imageCredit: string }>();
+
+export async function fetchDeckImage(title: string): Promise<{ image: string; imageCredit: string } | null> {
+  const key = title.trim().toLowerCase();
+  if (!key) return null;
+  const cached = imageCache.get(key);
+  if (cached) return cached;
+  try {
+    const res = await fetch(`${API_BASE}/image?title=${encodeURIComponent(title)}`, {
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { image?: unknown; imageCredit?: unknown };
+    const out = {
+      image: typeof data.image === 'string' ? data.image : '',
+      imageCredit: typeof data.imageCredit === 'string' ? data.imageCredit : '',
+    };
+    imageCache.set(key, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 /** Share a created quiz with the public showcase. Returns null when it fails. */
 export async function publishDeck(deck: Deck, creator: string): Promise<ShowcaseItem | null> {
   try {

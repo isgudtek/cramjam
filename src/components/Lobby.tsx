@@ -20,6 +20,7 @@ import {
 import type { CreatorSource } from './DeckCreatorModal';
 import type { Deck, GameMode, Snapshot } from '../types';
 import { ACCENT_CLASSES } from '../data/presetDecks';
+import { fetchDeckImage } from '../utils/showcase';
 import { sound } from '../utils/sound';
 
 /** QR image for a one-tap join link. */
@@ -88,6 +89,21 @@ export function Lobby({
   const baseLink = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
   const jamLink = `${baseLink}&jam=1`;
   const autoLink = `${baseLink}&auto=1`;
+  const [deckPics, setDeckPics] = useState<Record<string, string>>({});
+
+  // Deck cards use the showcase card picture. Fetch a free picture by title when the deck has none.
+  useEffect(() => {
+    let live = true;
+    for (const deck of decks) {
+      if (deck.image) continue;
+      void fetchDeckImage(deck.title).then((pic) => {
+        if (live && pic?.image) setDeckPics((p) => ({ ...p, [deck.id]: pic.image }));
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [decks]);
 
   const copy = async (kind: 'code' | 'link' | 'jamlink') => {
     const value = kind === 'code' ? roomCode : kind === 'jamlink' ? jamLink : baseLink;
@@ -343,37 +359,12 @@ export function Lobby({
           </section>
           )}
 
-          {/* Decks */}
+          {/* Decks: the 3 creation cards first, then the study decks in the same format as showcase cards */}
           <section className="mt-10">
             <h3 className="mb-3 text-[15px] font-semibold text-ink">
               {classroom ? "Pick today's quiz" : 'Pick a study deck'}
             </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {decks.map((deck) => {
-                const accent = ACCENT_CLASSES[deck.accent];
-                const active = deck.id === selectedDeckId;
-                return (
-                  <button
-                    key={deck.id}
-                    type="button"
-                    onClick={() => {
-                      sound.pop();
-                      onSelectDeck(deck.id);
-                    }}
-                    className={`relative p-5 text-left ${active ? 'rounded-[20px] bg-white shadow-card ring-2 ring-accent' : 'tile'}`}
-                  >
-                    {active && (
-                      <span className="absolute right-4 top-4 grid h-6 w-6 place-items-center rounded-full bg-accent text-white">
-                        <Check size={14} strokeWidth={3} />
-                      </span>
-                    )}
-                    <span className="text-3xl">{deck.emoji}</span>
-                    <p className="mt-3 pr-7 text-[16px] font-semibold leading-snug text-ink">{deck.title}</p>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted">{deck.description}</p>
-                    <p className={`mt-3 text-xs font-medium ${accent.text}`}>{deck.questions.length} questions</p>
-                  </button>
-                );
-              })}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {(
                 [
                   { source: 'file', label: 'Create from PDF / DOC', hint: 'Upload a PDF or Word file', icon: FileUp },
@@ -388,13 +379,72 @@ export function Lobby({
                     sound.pop();
                     onOpenCreator(source);
                   }}
-                  className="flex min-h-[164px] flex-col items-center justify-center gap-2 rounded-[20px] border-[0.5px] border-dashed border-black/20 p-5 text-center transition-all duration-200 active:scale-[0.98] hover:border-accent/50 hover:bg-accent/[0.04]"
+                  className="group flex flex-col overflow-hidden rounded-[24px] border border-dashed border-black/20 bg-white/70 text-left transition-all duration-200 hover:border-accent/50 hover:bg-accent/[0.04] active:scale-[0.98]"
                 >
-                  <Icon size={22} className="text-accent" />
-                  <span className="text-[14px] font-semibold text-accent">{label}</span>
-                  <span className="text-xs text-faint">{hint}</span>
+                  <div className="grid h-28 place-items-center bg-gradient-to-br from-accent/10 via-[#f7f8fb] to-[#eef3fb] text-accent">
+                    <Icon size={28} />
+                  </div>
+                  <div className="flex flex-1 flex-col p-5">
+                    <span className="text-[15px] font-semibold text-accent">{label}</span>
+                    <span className="mt-1 text-[13px] leading-relaxed text-muted">{hint}</span>
+                  </div>
                 </button>
               ))}
+              {decks.map((deck) => {
+                const accent = ACCENT_CLASSES[deck.accent];
+                const active = deck.id === selectedDeckId;
+                const pic = deck.image || deckPics[deck.id] || '';
+                return (
+                  <button
+                    key={deck.id}
+                    type="button"
+                    onClick={() => {
+                      sound.pop();
+                      onSelectDeck(deck.id);
+                    }}
+                    className={`group flex flex-col overflow-hidden rounded-[24px] text-left transition-all duration-300 ${
+                      active
+                        ? 'bg-white shadow-card ring-2 ring-accent'
+                        : 'bg-white shadow-card ring-1 ring-black/[0.04] hover:-translate-y-0.5 hover:shadow-lift'
+                    }`}
+                  >
+                    <div className="relative h-28 overflow-hidden bg-gradient-to-br from-accent/15 via-[#f7f8fb] to-[#eef3fb]">
+                      {pic ? (
+                        <img
+                          src={pic}
+                          alt=""
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="grid h-full w-full place-items-center text-4xl" aria-hidden="true">
+                          {deck.emoji}
+                        </div>
+                      )}
+                      {active && (
+                        <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-accent text-white shadow-card">
+                          <Check size={14} strokeWidth={3} />
+                        </span>
+                      )}
+                      {deck.group && (
+                        <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
+                          <span className="truncate">{deck.group}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-1 flex-col p-5">
+                      <p className="line-clamp-1 text-[16px] font-semibold leading-snug tracking-tight text-ink">
+                        {deck.title}
+                      </p>
+                      <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-[13px] leading-relaxed text-muted">
+                        {deck.description}
+                      </p>
+                      <p className={`mt-3 text-[12px] font-medium ${accent.text}`}>{deck.questions.length} questions</p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
