@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { ArrowRight, Check, Clock, Flame, ShieldAlert, Swords, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Flame, Presentation, ShieldAlert, Swords, X } from 'lucide-react';
 import type { Snapshot } from '../types';
 import { useNow } from '../hooks/useNow';
 import { sound } from '../utils/sound';
@@ -43,8 +43,10 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
   const remainingMs = Math.max(0, snapshot.phaseEndsAt - getServerNow());
   const byId = useMemo(() => new Map(snapshot.players.map((p) => [p.id, p])), [snapshot.players]);
 
+  const classroom = snapshot.mode === 'CLASSROOM_JAM';
   const result = snapshot.results[selfId];
   const totalDealt = Object.values(snapshot.roundGains).reduce((a, b) => a + b, 0);
+  const classCorrect = Object.values(snapshot.results).filter((r) => r.correct).length;
 
   useEffect(() => {
     if (lastSoundKey.current === stageKey) return;
@@ -83,7 +85,15 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
         <div className="flex items-center gap-2">
           <span className="pill">Q {snapshot.questionNumber}/{snapshot.totalQuestions}</span>
           <span className="pill">
-            <Swords size={12} className="text-accent" /> Boss Raid
+            {classroom ? (
+              <>
+                <Presentation size={12} className="text-accent" /> Classroom Jam
+              </>
+            ) : (
+              <>
+                <Swords size={12} className="text-accent" /> Boss Raid
+              </>
+            )}
           </span>
         </div>
         {me && (
@@ -162,7 +172,7 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
       {/* Question */}
       <div className="card mt-4 p-6 sm:p-7">
         <span className="pill mb-3">{snapshot.phase === 'REVEAL' ? question.concept : 'Question'}</span>
-        <p className="text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">
+        <p className={`${classroom ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'} font-semibold leading-snug tracking-tight text-ink`}>
           <PromptText prompt={question.prompt} answer={question.answer} filled={snapshot.phase === 'REVEAL'} />
         </p>
       </div>
@@ -229,6 +239,11 @@ export function BossRaidGame({ snapshot, selfId, isHost, getServerNow, onAnswer,
             {result?.correct && result.damage >= 200 && (
               <p className="mt-1.5 text-sm font-medium text-[#b25000]">
                 Speed bonus + {multiplierLabel(result.damage >= 300 ? 3 : 2)} streak multiplier applied ⚡
+              </p>
+            )}
+            {classroom && (
+              <p className="mt-2 text-sm font-semibold text-ink">
+                Class hit: {classCorrect} of {snapshot.players.length} students
               </p>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, LogOut, Volume2, VolumeX } from 'lucide-react';
 import logoSm from './assets/logo-sm.webp';
 import type { Deck, GameMode, PlayerProfile } from './types';
@@ -13,9 +13,29 @@ import { Lobby } from './components/Lobby';
 import { BluffGame } from './components/BluffGame';
 import { BossRaidGame } from './components/BossRaidGame';
 import { SmartRecap } from './components/SmartRecap';
+import { fetchShowcase, publishDeck, type ShowcaseItem } from './utils/showcase';
 
 const PROFILE_KEY = 'cramjam_profile';
 const CUSTOM_DECKS_KEY = 'cramjam_custom_decks';
+const PUBLISHED_KEY = 'cramjam_showcase_published';
+
+function loadPublishedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(PUBLISHED_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePublishedIds(ids: string[]) {
+  try {
+    localStorage.setItem(PUBLISHED_KEY, JSON.stringify(ids.slice(-200)));
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 function loadProfile(): PlayerProfile {
   try {
@@ -63,6 +83,19 @@ export default function App() {
   const [mode, setMode] = useState<GameMode>('BLUFF');
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [creatorSource, setCreatorSource] = useState<CreatorSource>('notes');
+  const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
+  const [showcaseLoading, setShowcaseLoading] = useState(true);
+  const [showcaseError, setShowcaseError] = useState<string | null>(null);
+  const autoJoinRef = useRef(false);
+
+  const loadShowcase = () => {
+    setShowcaseLoading(true);
+    setShowcaseError(null);
+    fetchShowcase()
+      .then((items) => setShowcaseItems(items))
+      .catch((e) => setShowcaseError(e instanceof Error ? e.message : 'Could not load the showcase right now.'))
+      .finally(() => setShowcaseLoading(false));
+  };
 
   const decks = useMemo(() => [...PRESET_DECKS, ...customDecks], [customDecks]);
   const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
@@ -91,11 +124,72 @@ export default function App() {
     }
   }, [customDecks]);
 
+  // On first load: share any local quizzes that are not in the showcase yet, then load the showcase.
+  useEffect(() => {
+    let cancelled = false;
+    const published = new Set(loadPublishedIds());
+    const pending = loadCustomDecks().filter((d) => !published.has(d.id));
+    const creator = profile.name.trim() || 'A student';
+    void (async () => {
+      let changed = false;
+      for (const deck of pending) {
+        const item = await publishDeck(deck, creator);
+        if (item) {
+          published.add(deck.id);
+          changed = true;
+        }
+      }
+      if (changed) savePublishedIds([...published]);
+      if (!cancelled) loadShowcase();
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // One-tap join from a Classroom Jam QR code: ?room=CODE&jam=1
+  useEffect(() => {
+    if (autoJoinRef.current) return;
+    let cancelled = false;
+    const id = window.setTimeout(() => {
+      if (cancelled || autoJoinRef.current) return;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const code = (params.get('room') ?? '').trim().toUpperCase();
+        if (params.get('jam') === '1' && /^[A-Z]{4}$/.test(code)) {
+          autoJoinRef.current = true;
+          mp.joinRoom(code, gameProfile());
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Re-scan the page whenever new glass chrome mounts (phase change, sheet open).
   useEffect(() => {
     const id = window.requestAnimationFrame(() => refreshRefraction());
     return () => window.cancelAnimationFrame(id);
   }, [mp.snapshot?.phase, mp.snapshot?.mode, creatorOpen]);
+
+  // Entering or leaving a room starts at the top of the page, even when the landing page was scrolled.
+  const hadSnapRef = useRef(false);
+  const hasSnap = Boolean(mp.snapshot);
+  useEffect(() => {
+    if (hasSnap !== hadSnapRef.current) {
+      hadSnapRef.current = hasSnap;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      // Back on the landing page: pick up any quizzes shared since the last look.
+      if (!hasSnap) loadShowcase();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSnap]);
 
   const gameProfile = (): PlayerProfile => ({
     name: profile.name.trim() || randomName(),
@@ -103,6 +197,7 @@ export default function App() {
   });
 
   const handleCreate = () => {
+    setMode('BLUFF');
     mp.createRoom(gameProfile());
   };
 
@@ -114,10 +209,30 @@ export default function App() {
     mp.startSolo(gameProfile(), pick(PRESET_DECKS), demoMode);
   };
 
+  const handleClassroom = () => {
+    setMode('CLASSROOM_JAM');
+    mp.createRoom(gameProfile(), 'CLASSROOM_JAM');
+  };
+
+  const handlePlayShowcase = (deck: Deck, playMode: GameMode) => {
+    mp.startSolo(gameProfile(), deck, playMode);
+  };
+
   const handleDeckCreated = (deck: Deck) => {
     setCustomDecks((prev) => [...prev.filter((d) => d.id !== deck.id), deck]);
     setSelectedDeckId(deck.id);
     setCreatorOpen(false);
+    // Share the new quiz in the public showcase. A failed share never blocks play.
+    void publishDeck(deck, profile.name.trim() || 'A student').then((item) => {
+      if (item) {
+        const published = new Set(loadPublishedIds());
+        published.add(deck.id);
+        savePublishedIds([...published]);
+      }
+      loadShowcase();
+      // If the save was slow or failed, check again shortly so the quiz shows up when it lands.
+      if (!item) window.setTimeout(loadShowcase, 6000);
+    });
   };
 
   const snap = mp.snapshot;
@@ -133,9 +248,15 @@ export default function App() {
         onCreate={handleCreate}
         onJoin={handleJoin}
         onDemo={handleDemo}
+        onClassroom={handleClassroom}
         initialRoom={initialRoom}
         busy={busy}
         error={mp.error}
+        showcaseItems={showcaseItems}
+        showcaseLoading={showcaseLoading}
+        showcaseError={showcaseError}
+        onRefreshShowcase={loadShowcase}
+        onPlayShowcase={handlePlayShowcase}
       />
     );
   } else if (snap.phase === 'LOBBY') {
@@ -149,7 +270,12 @@ export default function App() {
         onSelectDeck={setSelectedDeckId}
         mode={mode}
         onSelectMode={setMode}
-        onStart={() => mp.startGame(selectedDeck, mode)}
+        onStart={() =>
+          mp.startGame(
+            selectedDeck,
+            snap.mode === 'CLASSROOM_JAM' ? 'CLASSROOM_JAM' : mode === 'CLASSROOM_JAM' ? 'BLUFF' : mode,
+          )
+        }
         onAddBot={mp.addBot}
         onOpenCreator={(source) => {
           setCreatorSource(source);

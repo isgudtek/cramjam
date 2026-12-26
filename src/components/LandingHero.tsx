@@ -6,16 +6,19 @@ import {
   Bot,
   FileUp,
   LogIn,
+  Presentation,
   Shuffle,
   Sparkles,
   Swords,
   Users,
   Zap,
 } from 'lucide-react';
-import type { GameMode, PlayerProfile } from '../types';
+import type { Deck, GameMode, PlayerProfile } from '../types';
 import logo from '../assets/logo.webp';
 import { randomAvatar, randomName } from '../utils/names';
 import { sound } from '../utils/sound';
+import { Showcase } from './Showcase';
+import type { ShowcaseItem } from '../utils/showcase';
 
 interface LandingHeroProps {
   profile: PlayerProfile;
@@ -23,9 +26,15 @@ interface LandingHeroProps {
   onCreate: () => void;
   onJoin: (code: string) => void;
   onDemo: (mode: GameMode) => void;
+  onClassroom: () => void;
   initialRoom: string;
   busy: boolean;
   error: string | null;
+  showcaseItems: ShowcaseItem[];
+  showcaseLoading: boolean;
+  showcaseError: string | null;
+  onRefreshShowcase: () => void;
+  onPlayShowcase: (deck: Deck, mode: GameMode) => void;
 }
 
 export function LandingHero({
@@ -34,9 +43,15 @@ export function LandingHero({
   onCreate,
   onJoin,
   onDemo,
+  onClassroom,
   initialRoom,
   busy,
   error,
+  showcaseItems,
+  showcaseLoading,
+  showcaseError,
+  onRefreshShowcase,
+  onPlayShowcase,
 }: LandingHeroProps) {
   const [code, setCode] = useState<string[]>(() => {
     const clean = initialRoom.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
@@ -270,6 +285,44 @@ export function LandingHero({
         </section>
       </div>
 
+      {/* Classroom Jam feature game */}
+      <section
+        aria-labelledby="classroom-jam-title"
+        className="relative mt-4 overflow-hidden rounded-[26px] bg-gradient-to-br from-[#0b1b33] via-[#102a4c] to-[#0a3a6b] p-7 text-white shadow-lift sm:p-8"
+      >
+        <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#4aa8ff]/25 blur-3xl" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-[#af52de]/20 blur-3xl" aria-hidden="true" />
+        <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center">
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/10 text-white ring-1 ring-white/15">
+            <Presentation size={26} />
+          </div>
+          <div className="flex-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/85">
+              <Sparkles size={12} /> New · Feature game
+            </span>
+            <h2 id="classroom-jam-title" className="mt-2.5 text-2xl font-semibold tracking-tight sm:text-[28px]">
+              Classroom Jam
+            </h2>
+            <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-white/75">
+              Project your screen and host a live raid for the whole class. Students scan one QR code and join from a
+              phone in one tap. Everyone fights the same Exam Boss: right answers deal damage, missed answers hurt.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              sound.streak(2);
+              onClassroom();
+            }}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-[15px] font-semibold text-[#0b1b33] transition-all duration-200 hover:bg-white/90 active:scale-[0.98] disabled:opacity-50"
+          >
+            Host Classroom Jam
+            <ArrowRight size={17} />
+          </button>
+        </div>
+      </section>
+
       {/* Instant demo */}
       <section className="card mt-4 flex flex-col gap-5 p-7 sm:flex-row sm:items-center sm:p-8">
         <div className="flex-1">
@@ -304,6 +357,15 @@ export function LandingHero({
           </button>
         </div>
       </section>
+
+      {/* Community showcase */}
+      <Showcase
+        items={showcaseItems}
+        loading={showcaseLoading}
+        error={showcaseError}
+        onRefresh={onRefreshShowcase}
+        onPlay={onPlayShowcase}
+      />
 
       {/* Feature strip */}
       <div className="mt-12 grid gap-6 text-[14px] text-muted sm:grid-cols-3">

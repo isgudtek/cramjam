@@ -198,7 +198,7 @@ export function Leaderboard({ snapshot, selfId }: { snapshot: Snapshot; selfId: 
       <div className="text-center">
         <span className="pill">Round complete</span>
         <h2 className="mt-4 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">Leaderboard</h2>
-        {snapshot.mode === 'BOSS_RAID' && (
+        {snapshot.mode !== 'BLUFF' && (
           <p className="mt-2 text-[15px] text-muted">
             {snapshot.bossHp <= 0 ? '💀 The Exam Boss is down! Final standings:' : `Exam Boss still has ${snapshot.bossHp.toLocaleString()} HP…`}
           </p>

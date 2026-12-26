@@ -9,6 +9,10 @@
  * GET /read?url=... returns the main article text of a public webpage (menus,
  * footers, ads and sidebars removed with Mozilla Readability).
  *
+ * GET /showcase lists public quizzes (KV binding SHOWCASE). POST /showcase
+ * saves a quiz, asks the model for a group label and an image query, and finds
+ * a free image for it. GET /showcase?id=... returns one full quiz.
+ *
  * Only CramJam's own origins may call this Worker.
  */
 import { Readability } from '@mozilla/readability';
@@ -30,6 +34,23 @@ const TOKEN_TTL_MS = 60 * 60 * 1000;
 const READ_TIMEOUT_MS = 15000;
 const MAX_HTML_CHARS = 2500000;
 const MAX_READ_CHARS = 20000;
+
+/** Fixed group labels for the public showcase, in display order. */
+const GROUPS = [
+  'Science',
+  'Math',
+  'History',
+  'Geography',
+  'Language & Literature',
+  'Tech & Computers',
+  'Health & Medicine',
+  'Business & Money',
+  'Arts & Culture',
+  'General Study',
+];
+const SHOWCASE_PREFIX = 'deck:';
+const MAX_SHOWCASE_BODY = 100000;
+const IMAGE_UA = 'CramJam/1.0 (study quiz showcase; https://isgudtek.github.io/cramjam/)';
 
 /** Lines that are site chrome, never study content. */
 const BOILERPLATE_LINE =
@@ -293,6 +314,405 @@ async function ai(request, env, origin) {
   });
 }
 
+/* ------------------------------ Showcase ------------------------------ */
+
+const ACCENTS = ['lime', 'violet', 'rose', 'cyan', 'amber'];
+
+function cleanText(value, max) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+}
+
+function stripTags(value) {
+  return decodeEntities(String(value ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+/** Keep only the question fields the game uses, with safe lengths. */
+function sanitizeQuestion(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const prompt = cleanText(raw.prompt, 420);
+  const answer = cleanText(raw.answer, 180);
+  if (prompt.length < 4 || answer.length < 1) return null;
+  const q = {
+    id: cleanText(raw.id, 40) || `q-${Math.random().toString(36).slice(2, 10)}`,
+    concept: cleanText(raw.concept, 80),
+    prompt,
+    answer,
+    explanation: cleanText(raw.explanation, 800),
+    botBluffs: Array.isArray(raw.botBluffs)
+      ? raw.botBluffs.map((b) => cleanText(b, 120)).filter(Boolean).slice(0, 6)
+      : [],
+  };
+  if (raw.type === 'multiple_choice' || raw.type === 'missing_word') q.type = raw.type;
+  const bloom = cleanText(raw.bloomLevel, 20);
+  if (bloom) q.bloomLevel = bloom;
+  const difficulty = cleanText(raw.difficulty, 20);
+  if (difficulty) q.difficulty = difficulty;
+  const quote = cleanText(raw.sourceQuote, 400);
+  if (quote) q.sourceQuote = quote;
+  return q;
+}
+
+function sanitizeDeck(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const questions = Array.isArray(raw.questions)
+    ? raw.questions.map(sanitizeQuestion).filter(Boolean).slice(0, 15)
+    : [];
+  if (!questions.length) return null;
+  return {
+    id: cleanText(raw.id, 60) || 'deck',
+    title: cleanText(raw.title, 60) || 'Untitled quiz',
+    emoji: cleanText(raw.emoji, 8) || '📚',
+    description: cleanText(raw.description, 140),
+    accent: ACCENTS.includes(raw.accent) ? raw.accent : 'lime',
+    questions,
+  };
+}
+
+/** Same quiz content gives the same id, so saves are idempotent. */
+async function deckHash(deck) {
+  const canonical = JSON.stringify([deck.title, deck.questions.map((q) => [q.prompt, q.answer])]);
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 12);
+}
+
+/** Keyword hints, used to check the model and as a fallback. */
+const GROUP_HINTS = [
+  ['Math', /\b(math|algebra|calculus|geometry|equation|fraction|probabilit|statistic|trigonometr|theorem|matrix|integral|derivative|polygon|percentage)\b/i],
+  ['History', /\b(history|historic|war|century|revolution|empire|ancient|medieval|treaty|president|dynasty|colonial|independence|civilization)\b/i],
+  ['Geography', /\b(geography|country|countries|capital|river|mountain|continent|climate|map|ocean|population|volcano|desert|island)\b/i],
+  ['Science', /\b(biology|chemistry|physics|cell|atom|molecule|photosynthes|energy|dna|enzyme|evolution|ecosystem|gravity|chemical|organ|planet|species|genetic|electric|magnet|force|reaction)\b/i],
+  ['Health & Medicine', /\b(anatomy|medicine|medical|disease|health|nurse|drug|symptom|muscle|surgery|nutrition|first aid|immune|hormone|blood|vaccine|therapy|diagnos)\b/i],
+  ['Tech & Computers', /\b(computer|programming|algorithm|python|javascript|network|database|software|cpu|internet|html|cyber|machine learning|artificial intelligence|data structure|binary|server|cloud)\b/i],
+  ['Business & Money', /\b(business|marketing|finance|accounting|economic|money|management|market|startup|budget|tax|invest|profit|supply and demand|entrepreneur|stock)\b/i],
+  ['Language & Literature', /\b(grammar|verb|noun|literature|poem|poetry|author|novel|shakespeare|vocabulary|tense|adjective|essay|metaphor|sentence|narrative|chapter)\b/i],
+  ['Arts & Culture', /\b(art|painting|music|film|theater|theatre|dance|sculpture|architecture|culture|religion|myth|instrument|rhythm|renaissance|photograph)\b/i],
+];
+
+function guessGroup(deck) {
+  const text = [deck.title, deck.description, ...deck.questions.flatMap((q) => [q.concept, q.prompt, q.answer])].join(' ');
+  let best = 'General Study';
+  let bestScore = 0;
+  for (const [group, re] of GROUP_HINTS) {
+    const matches = text.match(new RegExp(re.source, 'gi'));
+    const score = matches ? matches.length : 0;
+    if (score > bestScore) {
+      bestScore = score;
+      best = group;
+    }
+  }
+  return best;
+}
+
+function normalizeGroup(raw, deck) {
+  const value = cleanText(raw, 40).toLowerCase();
+  if (value) {
+    for (const g of GROUPS) if (g.toLowerCase() === value) return g;
+    // Models often answer with a narrower label such as "Biology" or "Computer Science".
+    const alias = GROUP_HINTS.find(([, re]) => re.test(value));
+    if (alias) return alias[0];
+  }
+  return guessGroup(deck);
+}
+
+function parseJsonObject(text) {
+  if (typeof text !== 'string') return null;
+  const cleaned = text.replace(/```(?:json)?/gi, ' ').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Ask the model for a group label and an image search query. Falls back to keywords. */
+async function classifyDeck(deck, env) {
+  let group = guessGroup(deck);
+  let imageQuery = deck.title;
+  if (!env.NEBIUS_KEY) return { group, imageQuery };
+  const sample = deck.questions
+    .slice(0, 3)
+    .map((q) => `- ${q.prompt} => ${q.answer}`)
+    .join('\n');
+  const messages = [
+    {
+      role: 'system',
+      content:
+        'You sort student quizzes for a public study library. Reply with one JSON object only, no extra text. ' +
+        'Pick the best group for the quiz from this exact list: ' +
+        GROUPS.join(' | ') +
+        '. Also write a short English image search query (2 to 5 words) for a real photo or diagram that shows the topic.',
+    },
+    {
+      role: 'user',
+      content:
+        `Title: ${deck.title}\nDescription: ${deck.description || '(none)'}\nSample questions:\n${sample}\n\n` +
+        'Reply as JSON: {"group": "...", "imageQuery": "..."}',
+    },
+  ];
+  try {
+    const res = await fetch(NEBIUS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.NEBIUS_KEY}` },
+      body: JSON.stringify({ model: MODELS[0], messages, temperature: 0.1, max_tokens: 150 }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const parsed = parseJsonObject(data?.choices?.[0]?.message?.content ?? '');
+      if (parsed) {
+        if (typeof parsed.group === 'string') group = normalizeGroup(parsed.group, deck);
+        const q = cleanText(parsed.imageQuery, 60);
+        if (q.length >= 2) imageQuery = q;
+      }
+    }
+  } catch {
+    /* keep the heuristic group and the title as the image query */
+  }
+  return { group, imageQuery };
+}
+
+function cleanQuery(q) {
+  return cleanText(q, 60).replace(/["'\\]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
+
+/** Free CC-licensed photos from Openverse (no key needed). */
+async function openverseImage(query) {
+  const url =
+    'https://api.openverse.org/v1/images/?q=' +
+    encodeURIComponent(query) +
+    '&page_size=8&license_type=commercial,modification&mature=false';
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': IMAGE_UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(6000),
+      cf: { cacheTtl: 86400, cacheEverything: true },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const words = query.toLowerCase().split(' ').filter((w) => w.length > 3);
+    for (const r of Array.isArray(data?.results) ? data.results : []) {
+      const img = typeof r?.thumbnail === 'string' ? r.thumbnail : typeof r?.url === 'string' ? r.url : '';
+      if (!/^https:\/\//.test(img) || img.length > 300) continue;
+      if (Number(r.width) && Number(r.width) < 500) continue;
+      // Keep only results that mention one of the query words, so the card picture fits the quiz.
+      if (words.length) {
+        const tags = Array.isArray(r.tags) ? r.tags.map((t) => t?.name || '') : [];
+        const hay = [r.title, r.description, ...tags].join(' ').toLowerCase();
+        if (!words.some((w) => hay.includes(w))) continue;
+      }
+      const creator = cleanText(r.creator, 36) || 'Unknown';
+      const license = r.license ? `${String(r.license).toUpperCase()}${r.license_version ? ` ${r.license_version}` : ''}` : 'CC';
+      return { image: img, imageCredit: `Photo: ${creator} · ${license}` };
+    }
+  } catch {
+    /* try the next source */
+  }
+  return null;
+}
+
+/** Images from Wikimedia Commons (no key needed). Bitmaps only, from the best match down. */
+async function wikimediaImage(query) {
+  const url =
+    'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=800&gsrsearch=' +
+    encodeURIComponent(query + ' filetype:bitmap');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': IMAGE_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
+        cf: { cacheTtl: 86400, cacheEverything: true },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.error) {
+          // Commons search is sometimes busy; wait a moment and try once more.
+          if (attempt === 0) {
+            await sleep(700);
+            continue;
+          }
+          return null;
+        }
+        const pages = Object.values(data?.query?.pages ?? {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+        for (const p of pages) {
+          if (/\.(pdf|djvu|tiff?|gif)$/i.test(String(p?.title || ''))) continue;
+          const info = p?.imageinfo?.[0];
+          const img = typeof info?.thumburl === 'string' ? info.thumburl.replace(/\?.*$/, '') : '';
+          if (!/^https:\/\//.test(img) || img.length > 300 || !IMAGE_EXT.test(img)) continue;
+          const artist = cleanText(stripTags(info?.extmetadata?.Artist?.value), 36) || 'Wikimedia Commons';
+          const license = cleanText(stripTags(info?.extmetadata?.LicenseShortName?.value), 20) || 'CC';
+          return { image: img, imageCredit: `Image: ${artist} · ${license}` };
+        }
+        return null;
+      }
+    } catch {
+      /* try the next source */
+    }
+    if (attempt === 0) await sleep(400);
+  }
+  return null;
+}
+
+/** Short query from the quiz title, used when the model's query finds nothing. */
+function titleQuery(title) {
+  const stop = new Set([
+    'the', 'and', 'for', 'with', 'from', 'basics', 'intro', 'introduction', 'exam', 'final', 'study', 'notes', 'guide',
+  ]);
+  const words = cleanQuery(title)
+    .split(' ')
+    .filter((w) => w.length > 2 && !stop.has(w.toLowerCase()));
+  return words.slice(0, 3).join(' ');
+}
+
+/** Third source: the lead image of the top Wikipedia article for the query.  */
+async function wikipediaImage(query) {
+  const api = (params) =>
+    'https://en.wikipedia.org/w/api.php?format=json&' + params;
+  const opts = {
+    headers: { 'User-Agent': IMAGE_UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(6000),
+    cf: { cacheTtl: 86400, cacheEverything: true },
+  };
+  try {
+    const os = await fetch(api('action=opensearch&limit=1&search=' + encodeURIComponent(query)), opts);
+    if (!os.ok) return null;
+    const oj = await os.json();
+    const title = Array.isArray(oj?.[1]) ? oj[1][0] : '';
+    if (!title) return null;
+    const pi = await fetch(
+      api('action=query&prop=pageimages&piprop=thumbnail|name&pithumbsize=800&titles=' + encodeURIComponent(title)),
+      opts,
+    );
+    if (!pi.ok) return null;
+    const pj = await pi.json();
+    const page = Object.values(pj?.query?.pages ?? {})[0];
+    const img = typeof page?.thumbnail?.source === 'string' ? page.thumbnail.source.replace(/\?.*$/, '') : '';
+    if (!/^https:\/\//.test(img) || img.length > 300 || !IMAGE_EXT.test(img)) return null;
+    let credit = 'Image: Wikipedia · CC BY-SA';
+    const file = typeof page?.pageimage === 'string' ? page.pageimage : '';
+    if (file) {
+      try {
+        const ii = await fetch(
+          'https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=extmetadata&titles=' +
+            encodeURIComponent('File:' + file),
+          opts,
+        );
+        if (ii.ok) {
+          const ij = await ii.json();
+          const info = Object.values(ij?.query?.pages ?? {})[0]?.imageinfo?.[0];
+          const artist = cleanText(stripTags(info?.extmetadata?.Artist?.value), 36);
+          const license = cleanText(stripTags(info?.extmetadata?.LicenseShortName?.value), 20);
+          if (artist || license) credit = `Image: ${artist || 'Wikipedia'} · ${license || 'CC'}`;
+        }
+      } catch {
+        /* keep the generic credit */
+      }
+    }
+    return { image: img, imageCredit: credit };
+  } catch {
+    return null;
+  }
+}
+
+async function findImage(query, deckTitle) {
+  const candidates = [...new Set([cleanQuery(query), titleQuery(deckTitle)].filter((q) => q.length >= 2))];
+  const work = (async () => {
+    for (const q of candidates) {
+      const found = (await wikimediaImage(q)) || (await wikipediaImage(q)) || (await openverseImage(q));
+      if (found) return found;
+    }
+    return { image: '', imageCredit: '' };
+  })();
+  // Save the quiz even when image sources are slow: a missing picture is fine.
+  return Promise.race([work, sleep(8000).then(() => ({ image: '', imageCredit: '' }))]);
+}
+
+/** KV metadata has a 1 KB limit, so trim the longest fields if needed. */
+function showcaseMeta(record) {
+  const meta = {
+    id: record.id,
+    title: record.title,
+    emoji: record.emoji,
+    description: record.description,
+    accent: record.accent,
+    group: record.group,
+    image: record.image || '',
+    imageCredit: record.imageCredit || '',
+    creator: record.creator || '',
+    questionCount: record.questionCount,
+    createdAt: record.createdAt,
+  };
+  if (JSON.stringify(meta).length > 980) meta.description = '';
+  if (JSON.stringify(meta).length > 980) meta.imageCredit = '';
+  if (JSON.stringify(meta).length > 980) meta.image = '';
+  return meta;
+}
+
+async function showcaseGet(request, env, origin) {
+  if (!env.SHOWCASE) return json({ error: 'Showcase storage is not set on the Worker.' }, 500, origin);
+  const url = new URL(request.url);
+  const id = cleanText(url.searchParams.get('id'), 40);
+  if (id) {
+    const record = await env.SHOWCASE.get(SHOWCASE_PREFIX + id, 'json');
+    if (!record) return json({ error: 'That quiz is not in the showcase.' }, 404, origin);
+    return json(record, 200, origin);
+  }
+  const listed = await env.SHOWCASE.list({ prefix: SHOWCASE_PREFIX, limit: 200 });
+  const decks = listed.keys
+    .map((k) => k.metadata)
+    .filter((m) => m && typeof m === 'object' && typeof m.id === 'string')
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .slice(0, 80);
+  return json({ groups: GROUPS, decks }, 200, origin);
+}
+
+async function showcasePost(request, env, origin) {
+  if (!env.SHOWCASE) return json({ error: 'Showcase storage is not set on the Worker.' }, 500, origin);
+  const raw = await request.text();
+  if (raw.length > MAX_SHOWCASE_BODY) return json({ error: 'That quiz is too large to share.' }, 413, origin);
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return json({ error: 'Body must be JSON.' }, 400, origin);
+  }
+  const deck = sanitizeDeck(body?.deck);
+  if (!deck) return json({ error: 'A quiz needs a title and at least one question.' }, 400, origin);
+  const creator = cleanText(body?.creator, 20) || 'A student';
+  const id = await deckHash(deck);
+  const key = SHOWCASE_PREFIX + id;
+  const existing = await env.SHOWCASE.get(key, 'json');
+  if (existing) return json({ created: false, item: existing.item }, 200, origin);
+
+
+  const { group, imageQuery } = await classifyDeck(deck, env);
+  const { image, imageCredit } = await findImage(imageQuery, deck.title);
+  const item = showcaseMeta({
+    id,
+    title: deck.title,
+    emoji: deck.emoji,
+    description: deck.description,
+    accent: deck.accent,
+    group,
+    image,
+    imageCredit,
+    creator,
+    questionCount: deck.questions.length,
+    createdAt: Date.now(),
+  });
+  await env.SHOWCASE.put(key, JSON.stringify({ item, deck }), { metadata: item });
+  return json({ created: true, item }, 200, origin);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -312,6 +732,11 @@ export default {
     if (url.pathname === '/read') {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, origin);
       return readPage(request, env, origin);
+    }
+    if (url.pathname === '/showcase') {
+      if (request.method === 'GET') return showcaseGet(request, env, origin);
+      if (request.method === 'POST') return showcasePost(request, env, origin);
+      return json({ error: 'method not allowed' }, 405, origin);
     }
     return json({ error: 'not found' }, 404, origin);
   },

@@ -1,4 +1,4 @@
-export type GameMode = 'BLUFF' | 'BOSS_RAID';
+export type GameMode = 'BLUFF' | 'BOSS_RAID' | 'CLASSROOM_JAM';
 
 export type Phase =
   | 'LOBBY'
@@ -39,6 +39,11 @@ export interface Deck {
   description: string;
   accent: 'lime' | 'violet' | 'rose' | 'cyan' | 'amber';
   questions: Question[];
+  /** Public showcase fields, filled in by the Worker when a quiz is shared. */
+  image?: string;
+  imageCredit?: string;
+  group?: string;
+  creator?: string;
 }
 
 export interface Player {

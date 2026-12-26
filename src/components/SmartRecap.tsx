@@ -52,7 +52,7 @@ export function SmartRecap({ snapshot, selfId, isHost, onPlayAgain, onLeave }: S
     const lines: string[] = [];
     lines.push('CramJam — 60-Second Cheat Sheet');
     lines.push(`Deck: ${snapshot.deck.title}`);
-    lines.push(`Mode: ${snapshot.mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'}`);
+    lines.push(`Mode: ${snapshot.mode === 'BLUFF' ? 'Bluff & Deduce' : snapshot.mode === 'CLASSROOM_JAM' ? 'Classroom Jam' : 'Boss Raid'}`);
     if (me) lines.push(`Player: ${me.name} — ${me.score.toLocaleString()} pts (rank #${myRank + 1})`);
     lines.push('');
     if (missedQuestions.length === 0) {
@@ -112,10 +112,11 @@ export function SmartRecap({ snapshot, selfId, isHost, onPlayAgain, onLeave }: S
           {iWon ? 'You topped the board!' : 'Nice run. Now lock it in.'}
         </h1>
         <p className="mt-2 text-[15px] text-muted">
-          {snapshot.deck.emoji} {snapshot.deck.title} · {snapshot.mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'}
+          {snapshot.deck.emoji} {snapshot.deck.title} ·{' '}
+          {snapshot.mode === 'BLUFF' ? 'Bluff & Deduce' : snapshot.mode === 'CLASSROOM_JAM' ? 'Classroom Jam' : 'Boss Raid'}
         </p>
 
-        {snapshot.mode === 'BOSS_RAID' && (
+        {snapshot.mode !== 'BLUFF' && (
           <div
             className={`mx-auto mt-5 inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium ${
               snapshot.bossHp <= 0 ? 'bg-[#34c759]/15 text-positive' : 'bg-[#ff3b30]/10 text-negative'

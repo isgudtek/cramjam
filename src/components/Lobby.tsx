@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Bot,
   Check,
@@ -10,6 +11,8 @@ import {
   Loader2,
   Play,
   Plus,
+  Presentation,
+  QrCode,
   Swords,
   Users,
   Youtube,
@@ -18,6 +21,29 @@ import type { CreatorSource } from './DeckCreatorModal';
 import type { Deck, GameMode, Snapshot } from '../types';
 import { ACCENT_CLASSES } from '../data/presetDecks';
 import { sound } from '../utils/sound';
+
+/** QR image for the one-tap Classroom Jam join link. */
+function JoinQr({ url }: { url: string }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let live = true;
+    QRCode.toDataURL(url, { width: 440, margin: 1, color: { dark: '#1d1d1f', light: '#ffffff' } })
+      .then((data) => {
+        if (live) setSrc(data);
+      })
+      .catch(() => {
+        /* the code below still works without the QR image */
+      });
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return src ? (
+    <img src={src} alt="QR code to join this Classroom Jam" className="h-36 w-36 rounded-2xl bg-white p-2 sm:h-44 sm:w-44" />
+  ) : (
+    <div className="h-36 w-36 animate-pulse rounded-2xl bg-white/20 sm:h-44 sm:w-44" />
+  );
+}
 
 interface LobbyProps {
   snapshot: Snapshot;
@@ -46,13 +72,16 @@ export function Lobby({
   onAddBot,
   onOpenCreator,
 }: LobbyProps) {
-  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [copied, setCopied] = useState<'code' | 'link' | 'jamlink' | null>(null);
   const { roomCode, solo, players } = snapshot;
+  const classroom = snapshot.mode === 'CLASSROOM_JAM';
   const botCount = players.filter((p) => p.isBot).length;
   const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
+  const baseLink = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+  const jamLink = `${baseLink}&jam=1`;
 
-  const copy = async (kind: 'code' | 'link') => {
-    const value = kind === 'code' ? roomCode : `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+  const copy = async (kind: 'code' | 'link' | 'jamlink') => {
+    const value = kind === 'code' ? roomCode : kind === 'jamlink' ? jamLink : baseLink;
     try {
       await navigator.clipboard.writeText(value);
     } catch {
@@ -66,7 +95,62 @@ export function Lobby({
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-20 pt-8">
       {/* Room code */}
-      {!solo ? (
+      {!solo && classroom ? (
+        <section className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#0b1b33] via-[#102a4c] to-[#0a3a6b] p-7 text-white shadow-lift sm:p-9">
+          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#4aa8ff]/25 blur-3xl" aria-hidden="true" />
+          <div className="relative grid items-center gap-8 lg:grid-cols-[1fr_auto]">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/85">
+                <Presentation size={12} /> Classroom Jam · live class raid
+              </span>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+                Project this screen. Students scan to join.
+              </h2>
+              <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-white/75">
+                The QR code opens CramJam and joins this room in one tap. No account, no typing. When you press Start,
+                the whole class fights one Exam Boss together.
+              </p>
+              <div className="mt-6 flex gap-2.5">
+                {roomCode.split('').map((letter, i) => (
+                  <span
+                    key={i}
+                    className="grid h-16 w-14 place-items-center rounded-2xl bg-white/10 text-3xl font-semibold text-white ring-1 ring-white/15 sm:h-20 sm:w-16 sm:text-4xl"
+                  >
+                    {letter}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-3 text-[13px] text-white/70">
+                Join window: no timer. Students can join while you stay on this screen. Start locks the room.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void copy('code')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-white/15"
+                >
+                  {copied === 'code' ? <Check size={13} className="text-[#6ee7a0]" /> : <Copy size={13} />}
+                  {copied === 'code' ? 'Copied' : 'Copy code'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copy('jamlink')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-white/15"
+                >
+                  {copied === 'jamlink' ? <Check size={13} className="text-[#6ee7a0]" /> : <Link2 size={13} />}
+                  {copied === 'jamlink' ? 'Copied' : 'Copy join link'}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-col items-center gap-2 justify-self-center rounded-[24px] bg-white/10 p-4 ring-1 ring-white/15">
+              <JoinQr url={jamLink} />
+              <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white/80">
+                <QrCode size={13} /> Scan to join in one tap
+              </p>
+            </div>
+          </div>
+        </section>
+      ) : !solo ? (
         <section className="card flex flex-col items-center gap-6 p-7 text-center sm:flex-row sm:text-left sm:p-8">
           <div className="flex-1">
             <span className="pill">
@@ -126,7 +210,7 @@ export function Lobby({
       <section className="mt-10">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-[15px] font-semibold text-ink">
-            Players <span className="font-normal text-faint">({players.length})</span>
+            {classroom ? 'Class in the room' : 'Players'} <span className="font-normal text-faint">({players.length})</span>
           </h3>
           {isHost && botCount < 5 && (
             <button
@@ -181,7 +265,19 @@ export function Lobby({
       {/* Host setup controls */}
       {isHost ? (
         <>
-          {/* Mode */}
+          {/* Classroom rules or mode picker */}
+          {classroom ? (
+            <section className="mt-10 rounded-[20px] bg-white/70 p-5 ring-1 ring-black/[0.05]">
+              <p className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+                <Presentation size={15} className="text-accent" /> Classroom Jam rules
+              </p>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                Boss Raid for a whole class. Boss HP grows with every student who joins. Students answer on their
+                phones: correct answers deal damage, streaks multiply it, and every round moves on by itself. You can
+                add a bot to test the flow alone.
+              </p>
+            </section>
+          ) : (
           <section className="mt-10">
             <h3 className="mb-3 text-[15px] font-semibold text-ink">Game mode</h3>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -221,10 +317,13 @@ export function Lobby({
               </button>
             </div>
           </section>
+          )}
 
           {/* Decks */}
           <section className="mt-10">
-            <h3 className="mb-3 text-[15px] font-semibold text-ink">Pick a study deck</h3>
+            <h3 className="mb-3 text-[15px] font-semibold text-ink">
+              {classroom ? "Pick today's quiz" : 'Pick a study deck'}
+            </h3>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {decks.map((deck) => {
                 const accent = ACCENT_CLASSES[deck.accent];
@@ -285,10 +384,10 @@ export function Lobby({
               disabled={!selectedDeck || selectedDeck.questions.length === 0}
               className="btn-primary w-full max-w-sm py-4 text-[17px]"
             >
-              <Play size={18} fill="currentColor" /> Start Match
+              <Play size={18} fill="currentColor" /> {classroom ? 'Start Classroom Raid' : 'Start Match'}
             </button>
             <p className="text-[13px] text-faint">
-              {mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'} · {selectedDeck?.title ?? 'No deck'}
+              {classroom ? 'Classroom Jam' : mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'} · {selectedDeck?.title ?? 'No deck'}
             </p>
           </div>
         </>

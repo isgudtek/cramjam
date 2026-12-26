@@ -96,7 +96,7 @@ export interface MultiplayerApi {
   selfId: string;
   snapshot: Snapshot | null;
   getServerNow: () => number;
-  createRoom: (profile: PlayerProfile) => void;
+  createRoom: (profile: PlayerProfile, initialMode?: GameMode) => void;
   joinRoom: (code: string, profile: PlayerProfile) => void;
   startSolo: (profile: PlayerProfile, deck: Deck, mode: GameMode) => void;
   startGame: (deck: Deck, mode: GameMode) => void;
@@ -113,13 +113,13 @@ export interface MultiplayerApi {
 /* Pure helpers                                                        */
 /* ------------------------------------------------------------------ */
 
-function makeLobby(code: string, selfId: string, profile: PlayerProfile, solo: boolean): HostState {
+function makeLobby(code: string, selfId: string, profile: PlayerProfile, solo: boolean, mode: GameMode = 'BLUFF'): HostState {
   return {
     solo,
     roomCode: code,
     hostId: selfId,
     deck: PRESET_DECKS[0],
-    mode: 'BLUFF',
+    mode,
     players: [
       {
         id: selfId,
@@ -160,8 +160,10 @@ function currentQuestion(h: HostState): Question | null {
 }
 
 function buildSnapshot(h: HostState): Snapshot {
+  // Classroom Jam runs on the same boss-raid rules, so any non-bluff mode is a boss mode.
+  const isBoss = h.mode !== 'BLUFF';
   const isBluffVote = h.mode === 'BLUFF' && (h.phase === 'VOTE' || h.phase === 'REVEAL');
-  const isBossVisible = h.mode === 'BOSS_RAID' && (h.phase === 'ANSWER' || h.phase === 'REVEAL');
+  const isBossVisible = isBoss && (h.phase === 'ANSWER' || h.phase === 'REVEAL');
   const hideQuestion = h.phase === 'LOBBY' || h.phase === 'RECAP' || h.phase === 'LEADERBOARD';
   const options: PublicOption[] = isBluffVote ? h.options.map((o) => ({ id: o.id, text: o.text, authorId: o.authorId })) : [];
 
@@ -190,8 +192,8 @@ function buildSnapshot(h: HostState): Snapshot {
     bossHp: h.bossHp,
     bossMaxHp: h.bossMaxHp,
     mcqOptions: isBossVisible ? [...h.mcqOptions] : [],
-    correctIndex: h.mode === 'BOSS_RAID' && h.phase === 'REVEAL' ? h.correctIndex : -1,
-    results: h.mode === 'BOSS_RAID' && h.phase === 'REVEAL' ? { ...h.answers } : {},
+    correctIndex: isBoss && h.phase === 'REVEAL' ? h.correctIndex : -1,
+    results: isBoss && h.phase === 'REVEAL' ? { ...h.answers } : {},
     missed: Object.fromEntries(Object.entries(h.missed).map(([k, v]) => [k, [...v]])),
   };
 }
@@ -336,7 +338,7 @@ export function useMultiplayer(): MultiplayerApi {
 
   const advanceFromReveal = (h: HostState) => {
     const last = h.questionIndex + 1 >= h.totalQuestions;
-    const bossDead = h.mode === 'BOSS_RAID' && h.bossHp <= 0;
+    const bossDead = h.mode !== 'BLUFF' && h.bossHp <= 0;
     if (last || bossDead) {
       setPhase(h, 'LEADERBOARD', LEADERBOARD_MS, () => {
         const hh = hostRef.current;
@@ -764,7 +766,7 @@ export function useMultiplayer(): MultiplayerApi {
     beginGame(h, deck, mode);
   };
 
-  const createRoom = (profile: PlayerProfile) => {
+  const createRoom = (profile: PlayerProfile, initialMode: GameMode = 'BLUFF') => {
     cleanup();
     leavingRef.current = false;
     const selfId = makeId(10);
@@ -792,7 +794,7 @@ export function useMultiplayer(): MultiplayerApi {
         ablyRef.current = client;
         const ch = roomChannel(client, code);
         channelRef.current = ch;
-        const h = makeLobby(code, selfId, profile, false);
+        const h = makeLobby(code, selfId, profile, false, initialMode);
         hostRef.current = h;
 
         ch.subscribe('client', (msg) => {
