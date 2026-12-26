@@ -488,7 +488,6 @@ export function Lobby({
                   </div>
                 </button>
               ))}
-              {presetDecks.map(renderDeck)}
             </div>
           </section>
 
@@ -501,6 +500,18 @@ export function Lobby({
                 <span className="text-[12px] text-faint">Saved in this browser</span>
               </div>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{myDecks.map(renderDeck)}</div>
+            </section>
+          )}
+
+          {presetDecks.length > 0 && (
+            <section className="mt-10" aria-labelledby="starter-decks-title">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h3 id="starter-decks-title" className="text-[15px] font-semibold text-ink">
+                  Starter decks
+                </h3>
+                <span className="text-[12px] text-faint">Ready to play</span>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{presetDecks.map(renderDeck)}</div>
             </section>
           )}
         </>
