@@ -79,6 +79,7 @@ export default function App() {
   const muted = useSoundMuted();
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
   const [customDecks, setCustomDecks] = useState<Deck[]>(() => loadCustomDecks());
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [selectedDeckId, setSelectedDeckId] = useState<string>(PRESET_DECKS[0].id);
   const [mode, setMode] = useState<GameMode>('BLUFF');
   const [creatorOpen, setCreatorOpen] = useState(false);
@@ -97,7 +98,11 @@ export default function App() {
       .finally(() => setShowcaseLoading(false));
   };
 
-  const decks = useMemo(() => [...PRESET_DECKS, ...customDecks], [customDecks]);
+  const decks = useMemo(() => {
+    const fresh = justCreatedId ? customDecks.filter((d) => d.id === justCreatedId) : [];
+    const rest = customDecks.filter((d) => d.id !== justCreatedId);
+    return [...fresh, ...PRESET_DECKS, ...rest];
+  }, [customDecks, justCreatedId]);
   const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
 
   const initialRoom = useMemo(() => {
@@ -227,7 +232,8 @@ export default function App() {
   };
 
   const handleDeckCreated = (deck: Deck) => {
-    setCustomDecks((prev) => [...prev.filter((d) => d.id !== deck.id), deck]);
+    setCustomDecks((prev) => [deck, ...prev.filter((d) => d.id !== deck.id)]);
+    setJustCreatedId(deck.id);
     setSelectedDeckId(deck.id);
     setCreatorOpen(false);
     // Share the new quiz in the public showcase. A failed share never blocks play.
@@ -292,6 +298,7 @@ export default function App() {
           )
         }
         onAddBot={mp.addBot}
+        justCreatedId={justCreatedId}
         onOpenCreator={(source) => {
           setCreatorSource(source);
           setCreatorOpen(true);

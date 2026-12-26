@@ -66,6 +66,7 @@ interface LobbyProps {
   onStart: () => void;
   onAddBot: () => void;
   onOpenCreator: (source: CreatorSource) => void;
+  justCreatedId?: string | null;
 }
 
 export function Lobby({
@@ -80,6 +81,7 @@ export function Lobby({
   onStart,
   onAddBot,
   onOpenCreator,
+  justCreatedId,
 }: LobbyProps) {
   const [copied, setCopied] = useState<'code' | 'link' | 'jamlink' | null>(null);
   const { roomCode, solo, players } = snapshot;
@@ -427,10 +429,19 @@ export function Lobby({
                           <Check size={14} strokeWidth={3} />
                         </span>
                       )}
-                      {deck.group && (
-                        <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
-                          <span className="truncate">{deck.group}</span>
-                        </span>
+                      {(deck.id === justCreatedId || deck.group) && (
+                        <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
+                          {deck.id === justCreatedId && (
+                            <span className="inline-flex items-center rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-card">
+                              Just created
+                            </span>
+                          )}
+                          {deck.group && (
+                            <span className="inline-flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
+                              <span className="truncate">{deck.group}</span>
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                     <div className="flex flex-1 flex-col p-5">
