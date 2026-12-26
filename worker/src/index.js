@@ -192,6 +192,13 @@ async function readPage(request, _env, origin) {
     return json({ error: 'That link is not a public page.' }, 400, origin);
   }
 
+  // Cached page text: the same link is never fetched and cleaned again for a week.
+  const cacheKey = 'read:' + (await hashString(parsed.href));
+  const cached = await kvJsonGet(_env, cacheKey);
+  if (cached && typeof cached.text === 'string' && cached.text.length >= 200) {
+    return json(cached, 200, origin);
+  }
+
   let res;
   try {
     res = await fetch(parsed.href, {
@@ -243,7 +250,9 @@ async function readPage(request, _env, origin) {
   if (text.length < 200) {
     return json({ error: 'That page had too little readable text.' }, 422, origin);
   }
-  return json({ title, text: text.slice(0, MAX_READ_CHARS), url: res.url || parsed.href }, 200, origin);
+  const out = { title, text: text.slice(0, MAX_READ_CHARS), url: res.url || parsed.href };
+  await kvJsonPut(_env, cacheKey, out, READ_CACHE_TTL);
+  return json(out, 200, origin);
 }
 
 function cors(origin, extra = {}) {
@@ -261,6 +270,36 @@ function json(body, status, origin) {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) },
   });
+}
+
+/** Short SHA-256 hex key for a string. */
+async function hashString(s) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 24);
+}
+
+const READ_CACHE_TTL = 60 * 60 * 24 * 7;
+const AI_CACHE_TTL = 60 * 60 * 24 * 30;
+
+async function kvJsonGet(env, key) {
+  if (!env.SHOWCASE) return null;
+  try {
+    return await env.SHOWCASE.get(key, 'json');
+  } catch {
+    return null;
+  }
+}
+
+async function kvJsonPut(env, key, value, ttl) {
+  if (!env.SHOWCASE) return;
+  try {
+    await env.SHOWCASE.put(key, JSON.stringify(value), { expirationTtl: ttl });
+  } catch {
+    /* cache is best effort */
+  }
 }
 
 function b64(buf) {
@@ -336,6 +375,16 @@ async function ai(request, env, origin) {
     body.reasoning_effort = effort;
   }
 
+  // Same request (same model, prompts and limits): return the saved answer, no new AI call.
+  const cacheKey = 'ai:' + (await hashString(JSON.stringify(body)));
+  const saved = await kvJsonGet(env, cacheKey);
+  if (saved && typeof saved.text === 'string' && saved.text.length > 0) {
+    return new Response(saved.text, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) },
+    });
+  }
+
   let upstream;
   try {
     upstream = await fetch(NEBIUS_URL, {
@@ -351,6 +400,9 @@ async function ai(request, env, origin) {
   }
 
   const text = await upstream.text();
+  if (upstream.ok && text.length > 0 && text.length < 500000) {
+    await kvJsonPut(env, cacheKey, { text }, AI_CACHE_TTL);
+  }
   return new Response(text, {
     status: upstream.status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) },
@@ -767,19 +819,11 @@ async function imageGet(request, env, origin) {
   const title = cleanText(url.searchParams.get('title'), 60);
   if (!title) return json({ error: 'title is required.' }, 400, origin);
   const cacheKey = 'img:' + (await deckHash({ title, questions: [] }));
-  if (env.SHOWCASE) {
-    const hit = await env.SHOWCASE.get(cacheKey, 'json');
-    if (hit && typeof hit.image === 'string') return json(hit, 200, origin);
-  }
+  const hit = await kvJsonGet(env, cacheKey);
+  if (hit && typeof hit.image === 'string') return json(hit, 200, origin);
   const found = await findImage('', title);
   const out = { image: found?.image || '', imageCredit: found?.imageCredit || '' };
-  if (env.SHOWCASE) {
-    try {
-      await env.SHOWCASE.put(cacheKey, JSON.stringify(out), { expirationTtl: out.image ? 2592000 : 3600 });
-    } catch {
-      /* cache is best effort */
-    }
-  }
+  await kvJsonPut(env, cacheKey, out, out.image ? 2592000 : 3600);
   return json(out, 200, origin);
 }
 

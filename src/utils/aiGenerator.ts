@@ -47,6 +47,59 @@ const NSFW_HARD =
 const NSFW_SOFT =
   /\b(nude|nudity|naked|boobs?|breasts?|tits?|horny|kink(?:y|s)?|whore|slut|bitch|fuck\w*|dick|cock|pussy|ass|orgasm\w*|ejaculat\w*|sexual intercourse)\b/gi;
 
+/** Browser caches: the same notes, link or video never go to AI (or the reader) again. */
+const DECK_CACHE_KEY = 'cramjam_ai_cache_v1';
+const LINK_CACHE_KEY = 'cramjam_link_cache_v1';
+const YT_CACHE_KEY = 'cramjam_yt_cache_v1';
+const CACHE_MAX_ENTRIES = 24;
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Small, fast string hash (two 32-bit FNV mixes) for cache keys. */
+function fastHash(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
+type CacheEntry = { at: number; v: unknown };
+
+function loadCache(store: string): Record<string, CacheEntry> {
+  try {
+    const raw = localStorage.getItem(store);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, CacheEntry>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function cacheGet<T>(store: string, key: string): T | null {
+  const all = loadCache(store);
+  const hit = all[key];
+  if (!hit || typeof hit.at !== 'number' || Date.now() - hit.at > CACHE_TTL_MS) return null;
+  return hit.v as T;
+}
+
+function cacheSet(store: string, key: string, value: unknown): void {
+  const all = loadCache(store);
+  all[key] = { at: Date.now(), v: value };
+  const keys = Object.keys(all).sort((a, b) => (all[b]?.at || 0) - (all[a]?.at || 0));
+  const kept: Record<string, CacheEntry> = {};
+  for (const k of keys.slice(0, CACHE_MAX_ENTRIES)) kept[k] = all[k];
+  try {
+    localStorage.setItem(store, JSON.stringify(kept));
+  } catch {
+    /* storage full or unavailable: cache is best effort */
+  }
+}
+
 export class ContentBlockedError extends Error {
   constructor(message: string = NSFW_ERROR) {
     super(message);
@@ -156,6 +209,8 @@ export async function extractYouTubeTranscript(
   if (!id) {
     throw new Error('That does not look like a YouTube link. Paste a full video link.');
   }
+  const cached = cacheGet<{ text: string; source: string }>(YT_CACHE_KEY, id);
+  if (cached && typeof cached.text === 'string' && cached.text.length >= 120) return cached;
   let res: Response;
   try {
     res = await fetchWithTimeout(
@@ -186,7 +241,9 @@ export async function extractYouTubeTranscript(
   if (text.length < 120) {
     throw new Error('No captions found for that video. Make sure captions are on, or paste the notes instead.');
   }
-  return { text, source: (data?.title ?? '').trim() || `YouTube video ${id}` };
+  const out = { text, source: (data?.title ?? '').trim() || `YouTube video ${id}` };
+  cacheSet(YT_CACHE_KEY, id, out);
+  return out;
 }
 
 /**
@@ -306,6 +363,11 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
     return { text: yt.text, kind, source: yt.source };
   }
   const target = rawUrl.trim();
+  const urlCacheKey = fastHash(target);
+  const cachedPage = cacheGet<{ text: string; source: string }>(LINK_CACHE_KEY, urlCacheKey);
+  if (cachedPage && typeof cachedPage.text === 'string' && cachedPage.text.length >= 120) {
+    return { text: cachedPage.text, kind, source: cachedPage.source || target };
+  }
   // 1. CramJam's reader: the Worker loads the page and uses Mozilla Readability
   //    to keep only the main article. Menus, footers and sidebars are removed.
   try {
@@ -318,7 +380,9 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
       const data = (await res.json().catch(() => null)) as { title?: string; text?: string } | null;
       const text = cutAtBoundary((data?.text ?? '').replace(/\n{3,}/g, '\n\n').trim(), MAX_CHARS);
       if (text.length >= 120) {
-        return { text, kind, source: (data?.title ?? '').trim() || target };
+        const out = { text, kind, source: (data?.title ?? '').trim() || target };
+        cacheSet(LINK_CACHE_KEY, urlCacheKey, { text: out.text, source: out.source });
+        return out;
       }
     }
   } catch {
@@ -352,7 +416,9 @@ export async function extractLinkText(rawUrl: string): Promise<{ text: string; k
     throw new Error('That page had too little readable text. Try another link, or paste the notes instead.');
   }
   const title = raw.match(/^Title:\s*(.+)$/m)?.[1]?.trim() ?? '';
-  return { text, kind, source: title || target };
+  const out = { text, kind, source: title || target };
+  cacheSet(LINK_CACHE_KEY, urlCacheKey, { text: out.text, source: out.source });
+  return out;
 }
 
 /** Fetch with a hard time limit so a slow or stuck service cannot hang the UI. */
@@ -962,6 +1028,12 @@ export async function generateDeckWithAI(
   onStatus?: (message: string) => void,
 ): Promise<Deck> {
   assertSchoolSafe(text, title);
+  // Same material, provider and title: reuse the saved deck instead of calling AI again.
+  const cacheKey = fastHash(`${provider}\n${title}\n${text}`);
+  const cachedDeck = cacheGet<Deck>(DECK_CACHE_KEY, cacheKey);
+  if (cachedDeck && Array.isArray(cachedDeck.questions) && cachedDeck.questions.length > 0) {
+    return cachedDeck;
+  }
   let raw: string;
   if (provider === 'nebius') {
     raw = await callNebius(text, onStatus);
@@ -975,6 +1047,7 @@ export async function generateDeckWithAI(
   const deck = normalizeDeck(raw, title, text);
   deck.emoji = provider === 'nebius' ? '⚡' : provider === 'gemini' ? '✨' : '🧠';
   deck.accent = provider === 'gemini' ? 'amber' : 'cyan';
+  cacheSet(DECK_CACHE_KEY, cacheKey, deck);
   return deck;
 }
 
