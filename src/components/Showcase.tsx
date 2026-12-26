@@ -61,7 +61,8 @@ export function Showcase({ items, loading, error, onRefresh, onPlay }: ShowcaseP
     return SHOWCASE_GROUPS.map((g) => ({ group: g, items: byGroup.get(g) ?? [] })).filter((s) => s.items.length > 0);
   }, [items]);
 
-  const visibleGroups = filter === 'ALL' ? groups : groups.filter((g) => g.group === filter);
+  // One flat list of cards, one after the other. The filter only narrows the list.
+  const visibleItems = filter === 'ALL' ? items : items.filter((item) => groupOf(item) === filter);
   const totalQuestions = useMemo(() => items.reduce((n, i) => n + i.questionCount, 0), [items]);
 
   const play = async (item: ShowcaseItem, mode: GameMode) => {
@@ -205,93 +206,80 @@ export function Showcase({ items, loading, error, onRefresh, onPlay }: ShowcaseP
           </div>
         )}
 
-        {/* Grouped quiz sections */}
-        {!loading && visibleGroups.length > 0 && (
-          <div className="mt-8 space-y-10">
-            {visibleGroups.map(({ group, items: list }) => (
-              <div key={group}>
-                <div className="mb-4 flex items-center gap-2.5">
-                  <span className={`h-2.5 w-2.5 rounded-full ${GROUP_DOT[group] ?? 'bg-black/30'}`} />
-                  <h3 className="text-[15px] font-semibold tracking-tight text-ink">{group}</h3>
-                  <span className="text-[12px] font-medium text-faint">
-                    {list.length} {list.length === 1 ? 'quiz' : 'quizzes'}
-                  </span>
-                  <span className="ml-2 h-px flex-1 bg-black/[0.06]" aria-hidden="true" />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {list.map((item) => {
-                    const showImage = Boolean(item.image) && !broken[item.id];
-                    const bluffBusy = busy === `${item.id}:BLUFF`;
-                    const bossBusy = busy === `${item.id}:BOSS_RAID`;
-                    return (
-                      <article
-                        key={item.id}
-                        className="group flex flex-col overflow-hidden rounded-[24px] bg-white shadow-card ring-1 ring-black/[0.04] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift"
+        {/* Quiz cards: one flat grid, one card after the other */}
+        {!loading && visibleItems.length > 0 && (
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleItems.map((item) => {
+              const showImage = Boolean(item.image) && !broken[item.id];
+              const bluffBusy = busy === `${item.id}:BLUFF`;
+              const bossBusy = busy === `${item.id}:BOSS_RAID`;
+              const itemGroup = groupOf(item);
+              return (
+                <article
+                  key={item.id}
+                  className="group flex flex-col overflow-hidden rounded-[24px] bg-white shadow-card ring-1 ring-black/[0.04] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift"
+                >
+                  <div className="relative h-36 overflow-hidden bg-gradient-to-br from-accent/15 via-[#f7f8fb] to-[#eef3fb]">
+                    {showImage ? (
+                      <img
+                        src={item.image}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={() => setBroken((b) => ({ ...b, [item.id]: true }))}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="grid h-full w-full place-items-center text-5xl" aria-hidden="true">
+                        {item.emoji}
+                      </div>
+                    )}
+                    <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${GROUP_DOT[itemGroup] ?? 'bg-black/30'}`} />
+                      <span className="truncate">{itemGroup}</span>
+                    </span>
+                  </div>
+                  <div className="flex flex-1 flex-col p-5">
+                    <h4 className="line-clamp-1 text-[16px] font-semibold leading-snug tracking-tight text-ink">
+                      {item.title}
+                    </h4>
+                    <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-[13px] leading-relaxed text-muted">
+                      {item.description || 'A study quiz shared with the CramJam community.'}
+                    </p>
+                    <p className="mt-3 text-[12px] font-medium text-faint">
+                      {item.questionCount} questions
+                      {item.creator ? ` · by ${item.creator}` : ''}
+                    </p>
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void play(item, 'BLUFF')}
+                        disabled={Boolean(busy)}
+                        className="btn-primary flex-1 px-3 py-2 text-[13px]"
                       >
-                        <div className="relative h-36 overflow-hidden bg-gradient-to-br from-accent/15 via-[#f7f8fb] to-[#eef3fb]">
-                          {showImage ? (
-                            <img
-                              src={item.image}
-                              alt=""
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={() => setBroken((b) => ({ ...b, [item.id]: true }))}
-                              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                            />
-                          ) : (
-                            <div className="grid h-full w-full place-items-center text-5xl" aria-hidden="true">
-                              {item.emoji}
-                            </div>
-                          )}
-                          <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
-                            <span className={`h-1.5 w-1.5 rounded-full ${GROUP_DOT[groupOf(item)] ?? 'bg-black/30'}`} />
-                            {groupOf(item)}
-                          </span>
-                        </div>
-                        <div className="flex flex-1 flex-col p-5">
-                          <h4 className="line-clamp-1 text-[16px] font-semibold leading-snug tracking-tight text-ink">
-                            {item.title}
-                          </h4>
-                          <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-[13px] leading-relaxed text-muted">
-                            {item.description || 'A study quiz shared with the CramJam community.'}
-                          </p>
-                          <p className="mt-3 text-[12px] font-medium text-faint">
-                            {item.questionCount} questions
-                            {item.creator ? ` · by ${item.creator}` : ''}
-                          </p>
-                          <div className="mt-4 flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void play(item, 'BLUFF')}
-                              disabled={Boolean(busy)}
-                              className="btn-primary flex-1 px-3 py-2 text-[13px]"
-                            >
-                              {bluffBusy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} fill="currentColor" />}
-                              {bluffBusy ? 'Loading…' : 'Play Bluff'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void play(item, 'BOSS_RAID')}
-                              disabled={Boolean(busy)}
-                              title="Play Boss Raid"
-                              className="btn-secondary px-3 py-2 text-[13px]"
-                            >
-                              {bossBusy ? <Loader2 size={14} className="animate-spin" /> : <Swords size={14} />}
-                              <span className="hidden sm:inline">Boss Raid</span>
-                            </button>
-                          </div>
-                          {showImage && item.imageCredit && (
-                            <p className="mt-2.5 truncate text-[10px] text-faint" title={item.imageCredit}>
-                              {item.imageCredit}
-                            </p>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+                        {bluffBusy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} fill="currentColor" />}
+                        {bluffBusy ? 'Loading…' : 'Play Bluff'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void play(item, 'BOSS_RAID')}
+                        disabled={Boolean(busy)}
+                        title="Play Boss Raid"
+                        className="btn-secondary px-3 py-2 text-[13px]"
+                      >
+                        {bossBusy ? <Loader2 size={14} className="animate-spin" /> : <Swords size={14} />}
+                        <span className="hidden sm:inline">Boss Raid</span>
+                      </button>
+                    </div>
+                    {showImage && item.imageCredit && (
+                      <p className="mt-2.5 truncate text-[10px] text-faint" title={item.imageCredit}>
+                        {item.imageCredit}
+                      </p>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
 

@@ -22,8 +22,16 @@ import type { Deck, GameMode, Snapshot } from '../types';
 import { ACCENT_CLASSES } from '../data/presetDecks';
 import { sound } from '../utils/sound';
 
-/** QR image for the one-tap Classroom Jam join link. */
-function JoinQr({ url }: { url: string }) {
+/** QR image for a one-tap join link. */
+function JoinQr({
+  url,
+  alt = 'QR code to join this room',
+  className = 'h-36 w-36 rounded-2xl bg-white p-2 sm:h-44 sm:w-44',
+}: {
+  url: string;
+  alt?: string;
+  className?: string;
+}) {
   const [src, setSrc] = useState('');
   useEffect(() => {
     let live = true;
@@ -39,9 +47,9 @@ function JoinQr({ url }: { url: string }) {
     };
   }, [url]);
   return src ? (
-    <img src={src} alt="QR code to join this Classroom Jam" className="h-36 w-36 rounded-2xl bg-white p-2 sm:h-44 sm:w-44" />
+    <img src={src} alt={alt} className={className} />
   ) : (
-    <div className="h-36 w-36 animate-pulse rounded-2xl bg-white/20 sm:h-44 sm:w-44" />
+    <div className={`animate-pulse rounded-2xl bg-black/[0.06] ${className.includes('w-') ? className.replace(/bg-\S+/g, '') : className}`} />
   );
 }
 
@@ -79,6 +87,7 @@ export function Lobby({
   const selectedDeck = decks.find((d) => d.id === selectedDeckId) ?? decks[0];
   const baseLink = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
   const jamLink = `${baseLink}&jam=1`;
+  const autoLink = `${baseLink}&auto=1`;
 
   const copy = async (kind: 'code' | 'link' | 'jamlink') => {
     const value = kind === 'code' ? roomCode : kind === 'jamlink' ? jamLink : baseLink;
@@ -143,7 +152,7 @@ export function Lobby({
               </div>
             </div>
             <div className="flex flex-col items-center gap-2 justify-self-center rounded-[24px] bg-white/10 p-4 ring-1 ring-white/15">
-              <JoinQr url={jamLink} />
+              <JoinQr url={jamLink} alt="QR code to join this Classroom Jam" />
               <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white/80">
                 <QrCode size={13} /> Scan to join in one tap
               </p>
@@ -151,42 +160,57 @@ export function Lobby({
           </div>
         </section>
       ) : !solo ? (
-        <section className="card flex flex-col items-center gap-6 p-7 text-center sm:flex-row sm:text-left sm:p-8">
-          <div className="flex-1">
-            <span className="pill">
-              <Users size={12} className="text-accent" /> Study arena open
-            </span>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Invite your cram crew</h2>
-            <p className="mt-2 text-[15px] leading-relaxed text-muted">
-              Share the code or the link. Friends enter the code on the home page, then press Join Room. No account needed.
-            </p>
-            <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              <span className="font-semibold text-ink">Join window:</span> no timer. Friends can join for as long as you
-              stay on this lobby screen. When you press <span className="font-semibold text-ink">Start Match</span>, the room locks and new players cannot join.
-            </p>
-          </div>
-          <div className="flex flex-col items-center gap-3">
-            <div className="flex gap-2">
-              {roomCode.split('').map((letter, i) => (
-                <span
-                  key={i}
-                  className="grid h-14 w-12 place-items-center rounded-2xl bg-black/[0.04] text-2xl font-semibold text-ink"
-                >
-                  {letter}
-                </span>
-              ))}
+        <section className="card p-6 sm:p-8">
+          <div className="flex flex-col items-center gap-7 text-center lg:flex-row lg:items-center lg:text-left">
+            <div className="flex-1">
+              <span className="pill">
+                <Users size={12} className="text-accent" /> Study arena open
+              </span>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink">Invite your cram crew</h2>
+              <p className="mt-2 text-[15px] leading-relaxed text-muted">
+                Share the code, the link, or the QR code. Friends scan it and drop straight into this room. No account
+                needed.
+              </p>
+              <p className="mt-2 text-[13px] leading-relaxed text-muted">
+                <span className="font-semibold text-ink">Join window:</span> no timer. Friends can join for as long as you
+                stay on this lobby screen. When you press <span className="font-semibold text-ink">Start Match</span>, the room locks and new players cannot join.
+              </p>
             </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => void copy('code')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
-                {copied === 'code' ? <Check size={13} className="text-positive" /> : <Copy size={13} />}
-                {copied === 'code' ? 'Copied' : 'Copy code'}
-              </button>
-              {!solo && (
-                <button type="button" onClick={() => void copy('link')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
-                  {copied === 'link' ? <Check size={13} className="text-positive" /> : <Link2 size={13} />}
-                  {copied === 'link' ? 'Copied' : 'Copy invite link'}
-                </button>
-              )}
+            <div className="flex w-full flex-col items-center gap-4 sm:w-auto sm:flex-row sm:items-center lg:shrink-0">
+              <div className="flex flex-col items-center gap-3">
+                <div className="flex gap-2">
+                  {roomCode.split('').map((letter, i) => (
+                    <span
+                      key={i}
+                      className="grid h-14 w-12 place-items-center rounded-2xl bg-black/[0.04] text-2xl font-semibold text-ink"
+                    >
+                      {letter}
+                    </span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" onClick={() => void copy('code')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
+                    {copied === 'code' ? <Check size={13} className="text-positive" /> : <Copy size={13} />}
+                    {copied === 'code' ? 'Copied' : 'Copy code'}
+                  </button>
+                  {!solo && (
+                    <button type="button" onClick={() => void copy('link')} className="btn-secondary px-3.5 py-1.5 text-[13px]">
+                      {copied === 'link' ? <Check size={13} className="text-positive" /> : <Link2 size={13} />}
+                      {copied === 'link' ? 'Copied' : 'Copy invite link'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-col items-center gap-2 rounded-[24px] bg-gradient-to-b from-[#f7f8fb] to-white p-3 ring-1 ring-black/[0.06]">
+                <JoinQr
+                  url={autoLink}
+                  alt={`QR code to join room ${roomCode}`}
+                  className="h-32 w-32 rounded-2xl bg-white p-2 shadow-card sm:h-36 sm:w-36"
+                />
+                <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted">
+                  <QrCode size={13} className="text-accent" /> Scan to join
+                </p>
+              </div>
             </div>
           </div>
         </section>

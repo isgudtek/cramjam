@@ -148,7 +148,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // One-tap join from a Classroom Jam QR code: ?room=CODE&jam=1
+  // One-tap join from a QR link: ?room=CODE&jam=1 (classroom) or ?room=CODE&auto=1 (any room)
   useEffect(() => {
     if (autoJoinRef.current) return;
     let cancelled = false;
@@ -157,7 +157,8 @@ export default function App() {
       try {
         const params = new URLSearchParams(window.location.search);
         const code = (params.get('room') ?? '').trim().toUpperCase();
-        if (params.get('jam') === '1' && /^[A-Z]{4}$/.test(code)) {
+        const oneTap = params.get('jam') === '1' || params.get('auto') === '1';
+        if (oneTap && /^[A-Z]{4}$/.test(code)) {
           autoJoinRef.current = true;
           mp.joinRoom(code, gameProfile());
         }
