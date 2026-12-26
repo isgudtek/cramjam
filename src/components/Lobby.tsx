@@ -439,6 +439,24 @@ export function Lobby({
           </section>
           )}
 
+          {/* Start button stays above the deck list so it is always in reach */}
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                sound.streak(2);
+                onStart();
+              }}
+              disabled={!selectedDeck || selectedDeck.questions.length === 0}
+              className="btn-primary w-full max-w-sm py-4 text-[17px]"
+            >
+              <Play size={18} fill="currentColor" /> {classroom ? 'Start Classroom Raid' : 'Start Match'}
+            </button>
+            <p className="text-[13px] text-faint">
+              {classroom ? 'Classroom Jam' : mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'} · {selectedDeck?.title ?? 'No deck'}
+            </p>
+          </div>
+
           {/* Decks: the 3 creation cards first, then the study decks in the same format as showcase cards */}
           <section className="mt-10">
             <h3 className="mb-3 text-[15px] font-semibold text-ink">
@@ -485,23 +503,6 @@ export function Lobby({
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{myDecks.map(renderDeck)}</div>
             </section>
           )}
-
-          <div className="mt-12 flex flex-col items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                sound.streak(2);
-                onStart();
-              }}
-              disabled={!selectedDeck || selectedDeck.questions.length === 0}
-              className="btn-primary w-full max-w-sm py-4 text-[17px]"
-            >
-              <Play size={18} fill="currentColor" /> {classroom ? 'Start Classroom Raid' : 'Start Match'}
-            </button>
-            <p className="text-[13px] text-faint">
-              {classroom ? 'Classroom Jam' : mode === 'BLUFF' ? 'Bluff & Deduce' : 'Boss Raid'} · {selectedDeck?.title ?? 'No deck'}
-            </p>
-          </div>
         </>
       ) : (
         <section className="card mt-10 flex flex-col items-center gap-2 p-8 text-center">
