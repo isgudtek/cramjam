@@ -284,6 +284,51 @@ async function hashString(s) {
 const READ_CACHE_TTL = 60 * 60 * 24 * 7;
 const AI_CACHE_TTL = 60 * 60 * 24 * 30;
 
+/* ---------------------------- Visit counter ---------------------------- */
+// One number for the site: how many people visited. No cookies, no IDs on
+// the device. A visitor is counted once per day by a hash of IP + browser +
+// the date. The raw IP and browser string are never stored.
+const VISIT_KEY = 'stats:total';
+const BOT_UA = /bot|crawl|spider|slurp|facebookexternalhit|preview|headless|lighthouse|uptime/i;
+
+async function readVisitStats(env) {
+  const saved = (await kvJsonGet(env, VISIT_KEY)) || {};
+  return {
+    visits: Number(saved.visits) || 0,
+    visitors: Number(saved.visitors) || 0,
+  };
+}
+
+async function hit(request, env, origin) {
+  if (!env.SHOWCASE) return json({ error: 'Stats storage is not set on the Worker.' }, 500, origin);
+  const ua = request.headers.get('User-Agent') || '';
+  if (!ua || BOT_UA.test(ua)) return json(await readVisitStats(env), 200, origin);
+  if (request.headers.get('DNT') === '1' || request.headers.get('Sec-GPC') === '1') {
+    return json(await readVisitStats(env), 200, origin);
+  }
+
+  const day = new Date().toISOString().slice(0, 10);
+  const dayKey = 'stats:day:' + day;
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const visitorHash = await hashString(ip + '\n' + ua + '\n' + day);
+
+  const stats = await readVisitStats(env);
+  const today = (await kvJsonGet(env, dayKey)) || { views: 0, seen: [] };
+  const seen = Array.isArray(today.seen) ? today.seen : [];
+
+  stats.visits += 1;
+  if (!seen.includes(visitorHash)) {
+    stats.visitors += 1;
+    seen.push(visitorHash);
+  }
+  today.views = (Number(today.views) || 0) + 1;
+  today.seen = seen.slice(-2000);
+
+  await kvJsonPut(env, VISIT_KEY, stats, 0);
+  await kvJsonPut(env, dayKey, today, 60 * 60 * 48);
+  return json(stats, 200, origin);
+}
+
 async function kvJsonGet(env, key) {
   if (!env.SHOWCASE) return null;
   try {
@@ -296,7 +341,8 @@ async function kvJsonGet(env, key) {
 async function kvJsonPut(env, key, value, ttl) {
   if (!env.SHOWCASE) return;
   try {
-    await env.SHOWCASE.put(key, JSON.stringify(value), { expirationTtl: ttl });
+    const opts = ttl > 0 ? { expirationTtl: ttl } : {};
+    await env.SHOWCASE.put(key, JSON.stringify(value), opts);
   } catch {
     /* cache is best effort */
   }
@@ -855,6 +901,15 @@ export default {
     if (url.pathname === '/image') {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, origin);
       return imageGet(request, env, origin);
+    }
+    if (url.pathname === '/hit') {
+      if (request.method === 'GET') return json(await readVisitStats(env), 200, origin);
+      if (request.method === 'POST') return hit(request, env, origin);
+      return json({ error: 'method not allowed' }, 405, origin);
+    }
+    if (url.pathname === '/stats') {
+      if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, origin);
+      return json(await readVisitStats(env), 200, origin);
     }
     return json({ error: 'not found' }, 404, origin);
   },

@@ -1,7 +1,7 @@
 import type { Deck, Question } from '../types';
 
 /** Base URL of the CramJam Worker (same host as the AI proxy and page reader). */
-const API_BASE = (
+export const API_BASE = (
   (import.meta.env.VITE_AI_PROXY_URL as string | undefined)?.trim() ||
   'https://cramjam-api.tazzcderq.workers.dev/ai'
 ).replace(/\/ai\/?$/, '');

@@ -14,6 +14,7 @@ import { BluffGame } from './components/BluffGame';
 import { BossRaidGame } from './components/BossRaidGame';
 import { SmartRecap } from './components/SmartRecap';
 import { fetchShowcase, publishDeck, type ShowcaseItem } from './utils/showcase';
+import { trackVisit } from './utils/visits';
 
 const PROFILE_KEY = 'cramjam_profile';
 const CUSTOM_DECKS_KEY = 'cramjam_custom_decks';
@@ -87,6 +88,7 @@ export default function App() {
   const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
   const [showcaseLoading, setShowcaseLoading] = useState(true);
   const [showcaseError, setShowcaseError] = useState<string | null>(null);
+  const [visitors, setVisitors] = useState<number | null>(null);
   const autoJoinRef = useRef(false);
 
   const loadShowcase = () => {
@@ -111,6 +113,17 @@ export default function App() {
     } catch {
       return '';
     }
+  }, []);
+
+  // Count this visit once on load and show the total (no cookies, no stored IDs).
+  useEffect(() => {
+    let cancelled = false;
+    trackVisit().then((stats) => {
+      if (!cancelled && stats) setVisitors(stats.visitors);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -410,6 +423,11 @@ export default function App() {
         <p>
           CramJam · Agora EdTech Sprint · peer-to-peer rooms, zero accounts, all sound synthesized in your browser.
         </p>
+        {visitors !== null && (
+          <p className="mt-1.5">
+            {visitors.toLocaleString()} {visitors === 1 ? 'visitor' : 'visitors'} so far · no cookies, no tracking
+          </p>
+        )}
       </footer>
 
       <DeckCreatorModal
