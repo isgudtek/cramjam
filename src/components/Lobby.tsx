@@ -67,6 +67,8 @@ interface LobbyProps {
   onAddBot: () => void;
   onOpenCreator: (source: CreatorSource) => void;
   justCreatedId?: string | null;
+  /** Ids of quizzes the user made, saved in this browser. */
+  myDeckIds?: string[];
 }
 
 export function Lobby({
@@ -82,6 +84,7 @@ export function Lobby({
   onAddBot,
   onOpenCreator,
   justCreatedId,
+  myDeckIds = [],
 }: LobbyProps) {
   const [copied, setCopied] = useState<'code' | 'link' | 'jamlink' | null>(null);
   const { roomCode, solo, players } = snapshot;
@@ -92,6 +95,81 @@ export function Lobby({
   const jamLink = `${baseLink}&jam=1`;
   const autoLink = `${baseLink}&auto=1`;
   const [deckPics, setDeckPics] = useState<Record<string, string>>({});
+
+  const myIds = new Set(myDeckIds);
+  const myDecks = decks.filter((d) => myIds.has(d.id));
+  const presetDecks = decks.filter((d) => !myIds.has(d.id));
+
+  const renderDeck = (deck: Deck) => {
+    const accent = ACCENT_CLASSES[deck.accent];
+    const active = deck.id === selectedDeckId;
+    const pic = deck.image || deckPics[deck.id] || '';
+    const mine = myIds.has(deck.id);
+    return (
+      <button
+        key={deck.id}
+        type="button"
+        onClick={() => {
+          sound.pop();
+          onSelectDeck(deck.id);
+        }}
+        className={`group flex flex-col overflow-hidden rounded-[24px] text-left transition-all duration-300 ${
+          active
+            ? 'bg-white shadow-card ring-2 ring-accent'
+            : 'bg-white shadow-card ring-1 ring-black/[0.04] hover:-translate-y-0.5 hover:shadow-lift'
+        }`}
+      >
+        <div className="relative h-28 overflow-hidden bg-gradient-to-br from-accent/15 via-[#f7f8fb] to-[#eef3fb]">
+          {pic ? (
+            <img
+              src={pic}
+              alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          ) : (
+            <div className="grid h-full w-full place-items-center text-4xl" aria-hidden="true">
+              {deck.emoji}
+            </div>
+          )}
+          {active && (
+            <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-accent text-white shadow-card">
+              <Check size={14} strokeWidth={3} />
+            </span>
+          )}
+          {(deck.id === justCreatedId || deck.group || mine) && (
+            <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
+              {deck.id === justCreatedId && (
+                <span className="inline-flex items-center rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-card">
+                  Just created
+                </span>
+              )}
+              {deck.group && (
+                <span className="inline-flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
+                  <span className="truncate">{deck.group}</span>
+                </span>
+              )}
+              {mine && (
+                <span className="inline-flex items-center rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
+                  Created by me
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-1 flex-col p-5">
+          <p className="line-clamp-1 text-[16px] font-semibold leading-snug tracking-tight text-ink">
+            {deck.title}
+          </p>
+          <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-[13px] leading-relaxed text-muted">
+            {deck.description}
+          </p>
+          <p className={`mt-3 text-[12px] font-medium ${accent.text}`}>{deck.questions.length} questions</p>
+        </div>
+      </button>
+    );
+  };
 
   // Deck cards use the showcase card picture. Fetch a free picture by title when the deck has none.
   useEffect(() => {
@@ -392,72 +470,21 @@ export function Lobby({
                   </div>
                 </button>
               ))}
-              {decks.map((deck) => {
-                const accent = ACCENT_CLASSES[deck.accent];
-                const active = deck.id === selectedDeckId;
-                const pic = deck.image || deckPics[deck.id] || '';
-                return (
-                  <button
-                    key={deck.id}
-                    type="button"
-                    onClick={() => {
-                      sound.pop();
-                      onSelectDeck(deck.id);
-                    }}
-                    className={`group flex flex-col overflow-hidden rounded-[24px] text-left transition-all duration-300 ${
-                      active
-                        ? 'bg-white shadow-card ring-2 ring-accent'
-                        : 'bg-white shadow-card ring-1 ring-black/[0.04] hover:-translate-y-0.5 hover:shadow-lift'
-                    }`}
-                  >
-                    <div className="relative h-28 overflow-hidden bg-gradient-to-br from-accent/15 via-[#f7f8fb] to-[#eef3fb]">
-                      {pic ? (
-                        <img
-                          src={pic}
-                          alt=""
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="grid h-full w-full place-items-center text-4xl" aria-hidden="true">
-                          {deck.emoji}
-                        </div>
-                      )}
-                      {active && (
-                        <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-accent text-white shadow-card">
-                          <Check size={14} strokeWidth={3} />
-                        </span>
-                      )}
-                      {(deck.id === justCreatedId || deck.group) && (
-                        <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
-                          {deck.id === justCreatedId && (
-                            <span className="inline-flex items-center rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-card">
-                              Just created
-                            </span>
-                          )}
-                          {deck.group && (
-                            <span className="inline-flex max-w-[calc(100%-3.5rem)] items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-card backdrop-blur">
-                              <span className="truncate">{deck.group}</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-1 flex-col p-5">
-                      <p className="line-clamp-1 text-[16px] font-semibold leading-snug tracking-tight text-ink">
-                        {deck.title}
-                      </p>
-                      <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-[13px] leading-relaxed text-muted">
-                        {deck.description}
-                      </p>
-                      <p className={`mt-3 text-[12px] font-medium ${accent.text}`}>{deck.questions.length} questions</p>
-                    </div>
-                  </button>
-                );
-              })}
+              {presetDecks.map(renderDeck)}
             </div>
           </section>
+
+          {myDecks.length > 0 && (
+            <section className="mt-10" aria-labelledby="created-by-me-title">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h3 id="created-by-me-title" className="text-[15px] font-semibold text-ink">
+                  Created by me
+                </h3>
+                <span className="text-[12px] text-faint">Saved in this browser</span>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{myDecks.map(renderDeck)}</div>
+            </section>
+          )}
 
           <div className="mt-12 flex flex-col items-center gap-3">
             <button

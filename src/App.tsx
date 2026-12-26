@@ -312,6 +312,7 @@ export default function App() {
         }
         onAddBot={mp.addBot}
         justCreatedId={justCreatedId}
+        myDeckIds={customDecks.map((d) => d.id)}
         onOpenCreator={(source) => {
           setCreatorSource(source);
           setCreatorOpen(true);
