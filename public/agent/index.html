@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>CramJam · Agent PoC</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        background: #f7f8fb;
+        color: #111827;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        line-height: 1.55;
+      }
+      main { max-width: 720px; margin: 0 auto; padding: 40px 20px 64px; }
+      .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #4338ca;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      h1 { font-size: 26px; margin: 14px 0 6px; }
+      p { margin: 8px 0; color: #374151; }
+      h2 { font-size: 16px; margin: 28px 0 8px; }
+      code, pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12.5px;
+      }
+      pre {
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 12px 14px;
+        border-radius: 12px;
+        overflow-x: auto;
+      }
+      code { background: #eef0f4; padding: 1px 5px; border-radius: 5px; }
+      pre code { background: none; padding: 0; }
+      a { color: #4338ca; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      button {
+        border: 0;
+        border-radius: 999px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #4338ca;
+        color: white;
+      }
+      button:hover { background: #3730a3; }
+      #status { margin-top: 10px; font-size: 13px; color: #6b7280; }
+      .note {
+        margin-top: 26px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: #fff7ed;
+        color: #9a3412;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="pill">Proof of concept · read only</span>
+      <h1>CramJam for agents</h1>
+      <p>
+        This page is for agents and for testing them. Normal users do not need it.
+        The normal CramJam flow is unchanged.
+      </p>
+
+      <h2>Discovery files</h2>
+      <p>
+        Manifest: <a href="../.well-known/agent-manifest.json">/.well-known/agent-manifest.json</a><br />
+        Links: <a href="../links.json">/links.json</a><br />
+        Summary: <a href="../llms.txt">/llms.txt</a>
+      </p>
+
+      <h2>Read actions (public)</h2>
+      <p>List public quizzes:</p>
+      <pre><code>GET https://cramjam-api.tazzcderq.workers.dev/showcase</code></pre>
+      <p>Get one public quiz:</p>
+      <pre><code>GET https://cramjam-api.tazzcderq.workers.dev/showcase?id={id}</code></pre>
+
+      <div class="row">
+        <button type="button" id="copy-manifest">Copy manifest URL</button>
+        <button type="button" id="try-list">Test the quiz list</button>
+      </div>
+      <p id="status">Not tested yet.</p>
+
+      <div class="note">
+        Write actions are closed. Agents cannot create a quiz, publish a quiz or join a room yet.
+        We add them only if a real test shows they are useful.
+      </div>
+    </main>
+    <script>
+      (function () {
+        var manifest = new URL('../.well-known/agent-manifest.json', location.href).href;
+        var status = document.getElementById('status');
+        document.getElementById('copy-manifest').addEventListener('click', function () {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(manifest).then(function () {
+              status.textContent = 'Manifest URL copied: ' + manifest;
+            }, function () {
+              status.textContent = 'Copy failed. Manifest URL: ' + manifest;
+            });
+          } else {
+            status.textContent = 'Manifest URL: ' + manifest;
+          }
+        });
+        document.getElementById('try-list').addEventListener('click', function () {
+          status.textContent = 'Calling the quiz list…';
+          fetch('https://cramjam-api.tazzcderq.workers.dev/showcase')
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+              var n = data && Array.isArray(data.decks) ? data.decks.length : 0;
+              status.textContent = 'OK. Public quizzes: ' + n + '.';
+            })
+            .catch(function (err) {
+              status.textContent = 'Failed: ' + (err && err.message ? err.message : String(err));
+            });
+        });
+      })();
+    </script>
+  </body>
+</html>

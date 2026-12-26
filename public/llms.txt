@@ -1,0 +1,24 @@
+# CramJam
+
+CramJam is a free study quiz app. It turns notes, PDFs, web pages and YouTube scripts into quizzes. Students play live quiz rooms with no accounts.
+
+## What is public
+- Website: https://isgudtek.github.io/cramjam/
+- Agent manifest: https://isgudtek.github.io/cramjam/.well-known/agent-manifest.json
+- Agent page: https://isgudtek.github.io/cramjam/agent/
+- Public quiz list (JSON): https://cramjam-api.tazzcderq.workers.dev/showcase
+- One public quiz (JSON): https://cramjam-api.tazzcderq.workers.dev/showcase?id={id}
+- Source code: https://github.com/isgudtek/cramjam
+
+## What an agent can do now (proof of concept)
+- Read the list of public quizzes.
+- Read one public quiz by id.
+
+## What an agent cannot do yet
+- Create, publish or edit a quiz.
+- Start or join a live room.
+- Read any private data. There are no accounts and no private profiles.
+
+## Notes
+- All write actions need a signed-in user and stay open only after a real utility test.
+- Content is school-safe. Adult or NSFW quizzes are rejected.

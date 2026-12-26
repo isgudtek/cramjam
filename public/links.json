@@ -1,0 +1,7 @@
+{
+  "site": "https://isgudtek.github.io/cramjam/",
+  "manifest": "https://isgudtek.github.io/cramjam/.well-known/agent-manifest.json",
+  "agent_page": "https://isgudtek.github.io/cramjam/agent/",
+  "summary": "https://isgudtek.github.io/cramjam/llms.txt",
+  "github": "https://github.com/isgudtek/cramjam"
+}

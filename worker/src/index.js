@@ -257,7 +257,7 @@ async function readPage(request, _env, origin) {
 
 function cors(origin, extra = {}) {
   return {
-    'Access-Control-Allow-Origin': ALLOWED.includes(origin) ? origin : ALLOWED[0],
+    'Access-Control-Allow-Origin': origin === '*' ? '*' : ALLOWED.includes(origin) ? origin : ALLOWED[0],
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     Vary: 'Origin',
@@ -877,9 +877,12 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
-    if (!ALLOWED.includes(origin)) return json({ error: 'forbidden' }, 403, origin);
 
     const url = new URL(request.url);
+    // Agent PoC: the public quiz list and one public quiz can be read by any client (no browser Origin).
+    const publicRead = request.method === 'GET' && url.pathname === '/showcase';
+    if (!ALLOWED.includes(origin) && !publicRead) return json({ error: 'forbidden' }, 403, origin);
+    const readOrigin = ALLOWED.includes(origin) ? origin : '*';
     if (url.pathname === '/health') return json({ ok: true, models: MODELS }, 200, origin);
     if (url.pathname === '/ably/token') {
       if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, origin);
@@ -894,7 +897,7 @@ export default {
       return readPage(request, env, origin);
     }
     if (url.pathname === '/showcase') {
-      if (request.method === 'GET') return showcaseGet(request, env, origin);
+      if (request.method === 'GET') return showcaseGet(request, env, readOrigin);
       if (request.method === 'POST') return showcasePost(request, env, origin);
       return json({ error: 'method not allowed' }, 405, origin);
     }

@@ -1,0 +1,48 @@
+{
+  "name": "CramJam",
+  "version": "0.1.0",
+  "status": "proof-of-concept",
+  "description": "CramJam turns notes, PDFs, web pages and YouTube scripts into study quizzes. Students play live peer-to-peer quiz rooms (Boss Raid, Bluff & Deduce, Classroom Jam). No accounts are needed.",
+  "url": "https://isgudtek.github.io/cramjam/",
+  "documentation": "https://isgudtek.github.io/cramjam/agent/",
+  "summary": "https://isgudtek.github.io/cramjam/llms.txt",
+  "links": "https://isgudtek.github.io/cramjam/links.json",
+  "contact": "https://github.com/isgudtek/cramjam",
+  "auth": {
+    "type": "none",
+    "note": "Read actions are public. Write actions are not open to agents yet."
+  },
+  "actions": [
+    {
+      "id": "list_quizzes",
+      "name": "List public quizzes",
+      "description": "Return the public quiz showcase: group names and quiz cards (id, title, description, group, question count, creator).",
+      "method": "GET",
+      "url": "https://cramjam-api.tazzcderq.workers.dev/showcase",
+      "input": {},
+      "output": {
+        "groups": "string[]",
+        "decks": "ShowcaseItem[]"
+      }
+    },
+    {
+      "id": "get_quiz",
+      "name": "Get one public quiz",
+      "description": "Return one public quiz by id, including its questions.",
+      "method": "GET",
+      "url": "https://cramjam-api.tazzcderq.workers.dev/showcase?id={id}",
+      "input": {
+        "id": "string, the quiz id from list_quizzes"
+      },
+      "output": {
+        "item": "ShowcaseItem",
+        "deck": "Deck with questions"
+      }
+    }
+  ],
+  "not_available": [
+    "Creating or publishing a quiz from an agent",
+    "Starting or joining a live room from an agent",
+    "Any access to private data, accounts or room codes"
+  ]
+}
