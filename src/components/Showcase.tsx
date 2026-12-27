@@ -227,7 +227,7 @@ export function Showcase({ items, loading, error, onRefresh, onPlay }: ShowcaseP
                         loading="lazy"
                         referrerPolicy="no-referrer"
                         onError={() => setBroken((b) => ({ ...b, [item.id]: true }))}
-                        className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:-translate-y-[5.5%] group-hover:scale-[1.12] group-hover:duration-[3500ms] group-hover:ease-linear motion-reduce:transition-none motion-reduce:group-hover:translate-y-0 motion-reduce:group-hover:scale-100"
+                        className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:-translate-y-[15%] group-hover:scale-[1.4] group-hover:duration-[3000ms] group-hover:ease-linear motion-reduce:transition-none motion-reduce:group-hover:translate-y-0 motion-reduce:group-hover:scale-100"
                       />
                     ) : (
                       <div className="grid h-full w-full place-items-center text-5xl" aria-hidden="true">
