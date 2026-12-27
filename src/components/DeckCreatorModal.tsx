@@ -58,6 +58,7 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
   const [extracting, setExtracting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [linkUrl, setLinkUrl] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
   const [linkBusy, setLinkBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [status, setStatus] = useState('Building deck…');
@@ -146,6 +147,8 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
         tab === 'youtube' ? await extractYouTubeTranscript(url) : await extractLinkText(url);
       addText(result.text);
       if (!title.trim()) setTitle(result.source.replace(/\s*[-|]\s*YouTube.*$/i, '').slice(0, 44));
+      // Remember a webpage link so the Worker can use that page's own picture.
+      setSourceUrl(tab === 'web' ? url : '');
       setLinkUrl('');
       sound.pop();
     } catch (e) {
@@ -191,11 +194,13 @@ export function DeckCreatorModal({ open, source, onClose, onCreated }: DeckCreat
       } else {
         deck = generateDeckOffline(clean, deckTitle);
       }
+      if (sourceUrl) deck = { ...deck, sourceUrl };
       sound.streak(3);
       onCreated(deck);
       setText('');
       setTitle('');
       setFileName('');
+      setSourceUrl('');
       setError(null);
       onClose();
     } catch (e) {

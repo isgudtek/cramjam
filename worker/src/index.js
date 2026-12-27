@@ -643,7 +643,7 @@ async function openverseImage(query) {
     const words = query.toLowerCase().split(' ').filter((w) => w.length > 3);
     for (const r of Array.isArray(data?.results) ? data.results : []) {
       const img = typeof r?.thumbnail === 'string' ? r.thumbnail : typeof r?.url === 'string' ? r.url : '';
-      if (!/^https:\/\//.test(img) || img.length > 300) continue;
+      if (!/^https:\/\//.test(img) || img.length > IMAGE_URL_MAX) continue;
       if (Number(r.width) && Number(r.width) < 500) continue;
       // Keep only results that mention one of the query words, so the card picture fits the quiz.
       if (words.length) {
@@ -688,7 +688,7 @@ async function wikimediaImage(query) {
           if (/\.(pdf|djvu|tiff?|gif)$/i.test(String(p?.title || ''))) continue;
           const info = p?.imageinfo?.[0];
           const img = typeof info?.thumburl === 'string' ? info.thumburl.replace(/\?.*$/, '') : '';
-          if (!/^https:\/\//.test(img) || img.length > 300 || !IMAGE_EXT.test(img)) continue;
+          if (!/^https:\/\//.test(img) || img.length > IMAGE_URL_MAX || !IMAGE_EXT.test(img)) continue;
           const artist = cleanText(stripTags(info?.extmetadata?.Artist?.value), 36) || 'Wikimedia Commons';
           const license = cleanText(stripTags(info?.extmetadata?.LicenseShortName?.value), 20) || 'CC';
           return { image: img, imageCredit: `Image: ${artist} · ${license}` };
@@ -714,51 +714,101 @@ function titleQuery(title) {
   return words.slice(0, 3).join(' ');
 }
 
-/** Third source: the lead image of the top Wikipedia article for the query.  */
-async function wikipediaImage(query) {
-  const api = (params) =>
-    'https://en.wikipedia.org/w/api.php?format=json&' + params;
+/** Long image links are fine (some Wikimedia links pass 330 chars); keep a safe cap. */
+const IMAGE_URL_MAX = 600;
+
+/** Read a Wikipedia article link, e.g. https://en.wikipedia.org/wiki/Cubism -> { host, title }. */
+function wikipediaSource(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let u;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.toLowerCase();
+  if (!/^[a-z]{2,3}(?:-[a-z0-9]+)?\.wikipedia\.org$/.test(host)) return null;
+  let title = '';
+  const m = u.pathname.match(/^\/wiki\/(.+)$/);
+  try {
+    title = m ? decodeURIComponent(m[1]) : u.searchParams.get('title') || '';
+  } catch {
+    return null;
+  }
+  title = title.replace(/_/g, ' ').replace(/#.*$/, '').trim();
+  if (!title || title.length > 200) return null;
+  return { host, title };
+}
+
+/** Main (lead) image of one Wikipedia article, with a credit line. */
+async function wikiLeadImage(host, title) {
+  const api = (params) => `https://${host}/w/api.php?format=json&` + params;
   const opts = {
     headers: { 'User-Agent': IMAGE_UA, Accept: 'application/json' },
     signal: AbortSignal.timeout(6000),
     cf: { cacheTtl: 86400, cacheEverything: true },
   };
   try {
-    const os = await fetch(api('action=opensearch&limit=1&search=' + encodeURIComponent(query)), opts);
-    if (!os.ok) return null;
-    const oj = await os.json();
-    const title = Array.isArray(oj?.[1]) ? oj[1][0] : '';
-    if (!title) return null;
     const pi = await fetch(
-      api('action=query&prop=pageimages&piprop=thumbnail|name&pithumbsize=800&titles=' + encodeURIComponent(title)),
+      api(
+        'action=query&redirects=1&prop=pageimages&piprop=thumbnail|name&pithumbsize=800&titles=' +
+          encodeURIComponent(title),
+      ),
       opts,
     );
     if (!pi.ok) return null;
     const pj = await pi.json();
     const page = Object.values(pj?.query?.pages ?? {})[0];
     const img = typeof page?.thumbnail?.source === 'string' ? page.thumbnail.source.replace(/\?.*$/, '') : '';
-    if (!/^https:\/\//.test(img) || img.length > 300 || !IMAGE_EXT.test(img)) return null;
+    if (!/^https:\/\//.test(img) || img.length > IMAGE_URL_MAX || !IMAGE_EXT.test(img)) return null;
     let credit = 'Image: Wikipedia · CC BY-SA';
     const file = typeof page?.pageimage === 'string' ? page.pageimage : '';
     if (file) {
-      try {
-        const ii = await fetch(
-          'https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=extmetadata&titles=' +
-            encodeURIComponent('File:' + file),
-          opts,
-        );
-        if (ii.ok) {
+      // The file may live on Commons or on this wiki (fair-use pictures). Try both.
+      for (const wiki of [host, 'commons.wikimedia.org']) {
+        try {
+          const ii = await fetch(
+            `https://${wiki}/w/api.php?action=query&format=json&prop=imageinfo&iiprop=extmetadata&titles=` +
+              encodeURIComponent('File:' + file),
+            opts,
+          );
+          if (!ii.ok) continue;
           const ij = await ii.json();
           const info = Object.values(ij?.query?.pages ?? {})[0]?.imageinfo?.[0];
           const artist = cleanText(stripTags(info?.extmetadata?.Artist?.value), 36);
           const license = cleanText(stripTags(info?.extmetadata?.LicenseShortName?.value), 20);
-          if (artist || license) credit = `Image: ${artist || 'Wikipedia'} · ${license || 'CC'}`;
+          if (artist || license) {
+            credit = `Image: ${artist || 'Wikipedia'} · ${license || 'CC'}`;
+            break;
+          }
+        } catch {
+          /* try the next wiki, or keep the generic credit */
         }
-      } catch {
-        /* keep the generic credit */
       }
     }
     return { image: img, imageCredit: credit };
+  } catch {
+    return null;
+  }
+}
+
+/** Third source: the lead image of the top Wikipedia article for the query.  */
+async function wikipediaImage(query) {
+  try {
+    const os = await fetch(
+      'https://en.wikipedia.org/w/api.php?action=opensearch&limit=1&format=json&search=' + encodeURIComponent(query),
+      {
+        headers: { 'User-Agent': IMAGE_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
+        cf: { cacheTtl: 86400, cacheEverything: true },
+      },
+    );
+    if (!os.ok) return null;
+    const oj = await os.json();
+    const title = Array.isArray(oj?.[1]) ? oj[1][0] : '';
+    if (!title) return null;
+    return await wikiLeadImage('en.wikipedia.org', title);
   } catch {
     return null;
   }
@@ -840,8 +890,14 @@ async function showcasePost(request, env, origin) {
   if (existing) return json({ created: false, item: existing.item }, 200, origin);
 
 
-  const { group, imageQuery } = await classifyDeck(deck, env);
-  const { image, imageCredit } = await findImage(imageQuery, deck.title);
+  // A quiz built from a Wikipedia page uses that page's main picture.
+  const sourceUrl = cleanText(body?.sourceUrl, 500);
+  const wiki = wikipediaSource(sourceUrl);
+  const [{ group, imageQuery }, wikiPic] = await Promise.all([
+    classifyDeck(deck, env),
+    wiki ? wikiLeadImage(wiki.host, wiki.title) : Promise.resolve(null),
+  ]);
+  const { image, imageCredit } = wikiPic || (await findImage(imageQuery, deck.title));
   const item = showcaseMeta({
     id,
     title: deck.title,
@@ -867,7 +923,8 @@ async function imageGet(request, env, origin) {
   const cacheKey = 'img:' + (await deckHash({ title, questions: [] }));
   const hit = await kvJsonGet(env, cacheKey);
   if (hit && typeof hit.image === 'string') return json(hit, 200, origin);
-  const found = await findImage('', title);
+  const wiki = wikipediaSource(title);
+  const found = (wiki ? await wikiLeadImage(wiki.host, wiki.title) : null) || (await findImage('', title));
   const out = { image: found?.image || '', imageCredit: found?.imageCredit || '' };
   await kvJsonPut(env, cacheKey, out, out.image ? 2592000 : 3600);
   return json(out, 200, origin);

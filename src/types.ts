@@ -39,6 +39,8 @@ export interface Deck {
   description: string;
   accent: 'lime' | 'violet' | 'rose' | 'cyan' | 'amber';
   questions: Question[];
+  /** Webpage the quiz was built from, when it came from a link (used for the card picture). */
+  sourceUrl?: string;
   /** Public showcase fields, filled in by the Worker when a quiz is shared. */
   image?: string;
   imageCredit?: string;

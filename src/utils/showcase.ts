@@ -131,7 +131,7 @@ export async function publishDeck(deck: Deck, creator: string): Promise<Showcase
     const res = await fetch(`${API_BASE}/showcase`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deck, creator }),
+      body: JSON.stringify({ deck, creator, sourceUrl: deck.sourceUrl || undefined }),
       signal: AbortSignal.timeout(30000),
     });
     if (!res.ok) return null;
