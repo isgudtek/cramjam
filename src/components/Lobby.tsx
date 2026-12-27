@@ -126,7 +126,7 @@ export function Lobby({
               alt=""
               loading="lazy"
               referrerPolicy="no-referrer"
-              className="card-pan h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:-translate-y-[15%] group-hover:scale-[1.4] group-hover:duration-[3000ms] group-hover:ease-linear"
+              className="card-pan h-full w-full object-cover object-center transition-[object-position] duration-700 ease-out group-hover:object-top group-hover:duration-[3000ms] group-hover:ease-linear"
             />
           ) : (
             <div className="grid h-full w-full place-items-center text-4xl" aria-hidden="true">
